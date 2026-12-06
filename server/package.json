@@ -1,0 +1,33 @@
+{
+  "name": "tandem-server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Tandem household task app: API server, calendar sync, AI proposals, push.",
+  "type": "module",
+  "main": "src/index.js",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js",
+    "test": "node --test --test-concurrency=1 \"test/*.test.js\"",
+    "smoke": "node scripts/http-smoke.mjs",
+    "init-secrets": "node scripts/init-secrets.mjs"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "1.17.0",
+    "@fastify/cookie": "11.1.5",
+    "@fastify/rate-limit": "11.3.0",
+    "@fastify/static": "11.0.0",
+    "better-sqlite3": "13.2.0",
+    "croner": "11.1.0",
+    "fastify": "5.12.8",
+    "jose": "6.3.0",
+    "luxon": "3.7.2",
+    "pino": "10.1.0",
+    "rrule": "2.8.1",
+    "web-push": "4.0.0",
+    "zod": "4.6.7"
+  }
+}

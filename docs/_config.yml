@@ -1,0 +1,34 @@
+# GitHub Pages (Settings > Pages > Deploy from a branch > main, folder /docs). No build workflow needed.
+title: Tandem
+description: Self-hosted household tasks for two, synced to your own Google or Outlook calendar.
+url: "https://rushabh31.github.io"
+baseurl: "/tandem.ai"
+theme: minima
+plugins:
+  - jekyll-relative-links
+  - jekyll-seo-tag
+relative_links:
+  enabled: true
+  collections: false
+markdown: kramdown
+kramdown:
+  input: GFM
+  syntax_highlighter: rouge
+show_excerpts: false
+header_pages:
+  - getting-started.md
+  - google.md
+  - microsoft.md
+  - configuration.md
+  - ai.md
+  - operations.md
+  - troubleshooting.md
+  - security.md
+  - api.md
+  - development.md
+minima:
+  date_format: "%b %-d, %Y"
+exclude:
+  - Gemfile
+  - Gemfile.lock
+  - vendor

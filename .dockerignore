@@ -1,0 +1,14 @@
+**/node_modules
+**/data
+**/secrets
+**/.env
+.env
+**/*.db
+**/*.db-wal
+**/*.db-shm
+.git
+tools
+server/test
+docs
+*.md
+.github

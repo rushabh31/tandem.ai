@@ -1,0 +1,51 @@
+# Tandem: household tasks for two. Run from the folder that holds this file (for example /srv/tandem).
+# First run: mkdir -p data secrets && sudo chown 1000:1000 data secrets && cp .env.example .env (then fill it in).
+name: tandem
+
+services:
+  # Creates the generated secrets once (session key, token encryption key, VAPID pair). Never overwrites a file.
+  tandem-init:
+    image: tandem:0.1.0
+    build:
+      context: .
+    container_name: tandem-init
+    user: "1000:1000"
+    restart: "no"
+    network_mode: none
+    command: ["node", "scripts/init-secrets.mjs", "/secrets"]
+    volumes:
+      - ./secrets:/secrets
+
+  tandem:
+    image: tandem:0.1.0
+    build:
+      context: .
+    container_name: tandem
+    user: "1000:1000"
+    restart: unless-stopped
+    depends_on:
+      tandem-init:
+        condition: service_completed_successfully
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      DATA_DIR: /data
+      SECRETS_DIR: /secrets
+    ports:
+      - "${TANDEM_PORT:-8080}:8080"
+    volumes:
+      - ./data:/data
+      - ./secrets:/secrets:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
