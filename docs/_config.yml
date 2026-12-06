@@ -1,7 +1,7 @@
 # GitHub Pages (Settings > Pages > Deploy from a branch > main, folder /docs). No build workflow needed.
 title: Tandem
 description: Self-hosted household tasks for two, synced to your own Google or Outlook calendar.
-url: "https://rushabh31.github.io"
+url: "https://rushabh.info"
 baseurl: "/tandem.ai"
 theme: minima
 plugins:
