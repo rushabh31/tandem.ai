@@ -8,32 +8,32 @@ import { repoUrl as repo } from '@/lib/shared';
 export const metadata: Metadata = {
   title: { absolute: 'Tandem · Run the house together' },
   description:
-    'A self-hosted task app for a two-person household. Share and assign chores, let them repeat, and see every task in your own Google or Outlook calendar.',
+    'A self-hosted task app for a household of any size. Share and assign chores, let them repeat, and see every task in your own Google or Outlook calendar.',
 };
 
 const base = process.env.NEXT_PUBLIC_BASE_PATH ?? '';
 
-const steps = ['Add a task', 'Assign', 'On both calendars', 'Done'];
+const steps = ['Add a task', 'Assign', 'On the calendar', 'Done'];
 
 const pillars = [
-  ['Made for two', 'Every task belongs to one of you, to "either of us" (whoever claims it), or takes turns between you. The Household view shows who has what this week and how balanced it is.'],
+  ['Made for your household', 'Every task belongs to one person, to anyone (whoever claims it), to a few of you, or takes turns in the order you choose. Up to 12 people. The Household view shows who has what this week and how balanced it is.'],
   ['Lives in your calendar', 'Tandem keeps a Household calendar in each person’s own Google Calendar or Outlook.com calendar, both ways. Drag the event to another day and the task moves too.'],
   ['Fast to add', 'Type “trash out every tue 8pm sam” and the title, person, time and repeat are filled in. The built-in parser needs no AI and no network.'],
-  ['Private by design', 'One container and one SQLite file on your own server. Only the two people you list can sign in, tokens are encrypted, and Tandem only reads when you’re busy, never what your events are.'],
+  ['Private by design', 'One container and one SQLite file on your own server. Only the people you add can sign in, tokens are encrypted, and Tandem only reads when you’re busy, never what your events are.'],
 ];
 
 const shares: [keyof typeof memberColors | 'turns', string, string][] = [
   ['one', 'Alex', 'A task that is one person’s job.'],
-  ['two', 'Sam', 'Or the other person’s.'],
-  ['either', 'Either of us', 'Whoever gets to it first taps “I’ll take it”.'],
-  ['turns', 'Take turns', 'Alternates each time it repeats.'],
+  ['two', 'Sam', 'Or anyone else’s.'],
+  ['either', 'Anyone', 'Whoever gets to it first taps “I’ll take it”.'],
+  ['turns', 'Take turns', 'Goes round in the order you choose.'],
 ];
 
 const features = [
   ['Repeats', 'Every Tuesday, the 1st of the month, or a set time after it was last done.'],
-  ['Three views', 'Today, Household (who has what) and Week (both people’s busy times).'],
+  ['Three views', 'Today, Household (who has what) and Week (everyone’s busy times).'],
   ['Notifications', 'Web Push when something is assigned to you or finished, a morning digest and quiet hours.'],
-  ['Live', 'Changes show up on the other person’s screen right away.'],
+  ['Live', 'Changes show up on everyone’s screens right away.'],
   ['Installable', 'A PWA for phones, with a desktop layout and light and dark themes.'],
   ['Optional assistant', 'With an Anthropic key: break a job into steps, balance the week, plan into free time. It only proposes.'],
 ];
@@ -99,7 +99,7 @@ export default function HomePage() {
           ))}
         </ol>
         <p className="mt-8 max-w-2xl text-lg text-fd-muted-foreground">
-          A small task app for a two-person household. Share and assign chores, let them repeat, and see every task in
+          A small task app for your household. Share and assign chores, let them repeat, and see every task in
           your own Google or Outlook calendar. One Docker container on your own server.
         </p>
         <div className="mt-8 flex flex-wrap justify-center gap-3">

@@ -4,37 +4,61 @@ description: "Adding, completing and sharing tasks, the three views, notificatio
 ---
 
 - **Add** with the green **+** button (or press **N** on a desktop). Type naturally:
-  `pay rent first of the month alex`, `water plants every 3 days`, `costco run sat morning either`. Tap a chip to
+  `pay rent first of the month alex`, `water plants every 3 days`, `costco run sat morning anyone`. Tap a chip to
   change what was understood.
-- **Complete** with the circle. Repeating tasks create their next occurrence; "take turns" tasks pass to the other
-  person. **Undo** appears for a few seconds.
+- **Complete** with the circle. Repeating tasks create their next occurrence; "take turns" tasks pass to the next
+  person in the order. **Undo** appears for a few seconds.
 - **Tap a task** for details: notes, checklist, who, when, repeat, calendar on or off, activity.
 - **Tap the avatar** on a task to reassign or snooze it.
-- **Household** shows who has what this week; open tasks for "either" can be claimed with **I'll take it**.
-- **Week** shows both people's busy times (never event titles) and the tasks on each day.
+- **Today** lists what is overdue, due today and coming up. With three or more people it starts on **Mine**
+  (tasks for you, or open to you); tap **Everyone** to see the whole household.
+- **Household** shows who has what this week; tasks open to anyone can be claimed with **I'll take it**.
+- **Week** shows everyone's busy times (never event titles) and the tasks on each day.
 
 ## Ways to share a task
 
 | Who | What it means |
 | --- | --- |
-| <Member who="one">A person</Member> | The task is that person's. It shows in their calendar. |
-| <Member who="either">Either of us</Member> | Open to both. Whoever gets to it taps **I'll take it**. |
-| Take turns | Alternates between you each time it repeats. |
+| <Member who="one">One person</Member> | The task is that person's. It shows in their calendar. |
+| <Member who="either">Anyone</Member> | Open to the whole household, or to the people you pick. Whoever gets to it taps **I'll take it**. It shows as free time in the calendars of everyone it is open to. |
+| Take turns | Choose who takes part and in what order (everyone, by default). Each time it is done, the next one goes to the next person. Needs a repeat. |
+
+Change it under **Who** in a task's details. **Tap the avatar** on a task for a quicker "Give to" list.
 
 ## Quick add
 
-Quick add understands a title, a person (a member's name, `either` or `me`), a day or date, a time and a repeat, in any
+Quick add understands a title, a person (a member's name, a few names such as `alex or sam`, `anyone` or `me`), a day or date, a time and a repeat, in any
 order: `trash out every tue 8pm sam`, `pay rent first of the month alex`, `water plants every 3 days`. Every part it
 recognised becomes a chip you can tap to change. It runs in the browser and needs no AI.
 
 ## Notifications
 
-- Web Push when something is assigned to you and when your partner finishes something.
+- Web Push when something is assigned to you and when someone finishes something.
 - An optional morning digest at the time you choose in Settings.
 - Timed tasks remind you 30 minutes ahead, through the calendar event or by push when the task is not on a calendar.
 - Quiet hours hold non-urgent pushes until morning.
 
 On iPhone, push only works once Tandem is added to the home screen. See [First sign-in](/docs/getting-started/first-sign-in#install-it-on-the-phone).
+
+## Members
+
+Everyone in the household is listed in **Settings > Members**. Each person has a name, an initial (one or two
+letters) and a look: one of 12 colours, each with a shape, so people can be told apart without relying on colour.
+
+- **Change yourself.** Tap your own row to change your name, initial or look.
+- **Add a person** (admins). Enter their name, account type (Google or personal Microsoft) and email address. From
+  then on they can sign in with that account. Tandem does not send email, so tell them yourself. A household can
+  have up to 12 people.
+- **Admins** can add, change and remove people, and turn the assistant on or off. People listed in
+  `ALLOWED_MEMBERS` start as admins; people added in the app start as members. There is always at least one admin.
+- **Remove a person** (admins). Tandem asks where their open tasks should go (to anyone, or to one person). Then:
+  - they are signed out at once and cannot sign in again;
+  - they leave every group and every rota (if it was their turn, it passes to the next person);
+  - Tandem deletes its events from their calendar within a few minutes. The empty Household calendar stays in
+    their account for them to delete;
+  - done tasks and history keep their name.
+
+Removing someone from `ALLOWED_MEMBERS` does not remove them from the household; use Settings.
 
 ## The assistant
 

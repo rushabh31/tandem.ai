@@ -10,12 +10,17 @@ Tandem is built for one household on one server. This page explains what it prot
 
 - **No passwords.** People sign in with Google or Microsoft using OAuth 2.0 / OpenID Connect with PKCE, `state`
   and `nonce`. The ID token is verified against the provider's published keys, issuer and audience.
-- **Allowlist.** Only the accounts in `ALLOWED_MEMBERS` can sign in, and only if the provider reports the email as
-  verified. The first sign-in binds the member to the account's stable ID; later sign-ins match on that ID, so an
+- **Allowlist.** Only the household's members can sign in (the accounts in `ALLOWED_MEMBERS` and people an admin
+  added in Settings), and only if the provider reports the email as verified. The first sign-in binds the member to the account's stable ID; later sign-ins match on that ID, so an
   email alias cannot be used to take over a member.
 - **Sessions.** A random token in an HttpOnly cookie (`tandem_sid`, SameSite=Lax, Secure when `PUBLIC_URL` is
   https). Only its SHA-256 hash is stored. Sessions last 180 days and are extended while in use. Signing out
   deletes the session.
+- **Roles.** Only admins can add, change or remove people, or turn the assistant on or off. Everyone can change
+  their own name, initial and look. There is always at least one admin; shell access stays the way back in (add
+  an entry to `ALLOWED_MEMBERS` and restart to create a new admin).
+- **Removal.** Removing someone deletes their sessions at once, so their next request is refused. Their push
+  subscriptions go, and Tandem deletes its events from their calendar before forgetting the account.
 - **Dev login** (`AUTH_DEV_LOGIN=1`) can never be enabled when `NODE_ENV=production`, which the Compose file sets.
 
 ## Requests
@@ -37,7 +42,7 @@ Tandem is built for one household on one server. This page explains what it prot
 - Generated secret files are created with mode 0400 and never overwritten or printed.
 - Logs never contain tokens, cookies or secrets.
 
-`data/` and `secrets/` together are enough to act on both people's Household calendars, so treat backups of them
+`data/` and `secrets/` together are enough to act on every member's Household calendar, so treat backups of them
 like passwords. See [Backup, restore and update](/docs/operations/backup-and-restore).
 
 ## Calendar access

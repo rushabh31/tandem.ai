@@ -30,10 +30,10 @@ The provider accepted the sign-in, but Tandem refused it. The log line `sign-in 
 
 | Reason in the log | Fix |
 |---|---|
-| `not on the allowlist` | The account's email does not match an entry in `ALLOWED_MEMBERS` for that provider. Check spelling and the `google:` / `microsoft:` prefix. |
+| `not a member` | The account's email does not match anyone in the household for that provider. Check the entry in `ALLOWED_MEMBERS` (spelling and the `google:` / `microsoft:` prefix) or the person's account in **Settings > Members**. |
 | `email not verified` | The provider did not report the email as verified. Use the account's primary, verified address. |
 | `member already bound to another account` | That member already signed in once with a different account of the same provider. See [Allowlist](/docs/configuration#allowlist). |
-| `account no longer allowlisted` | The member's entry in `ALLOWED_MEMBERS` was removed or its provider changed. |
+| `not an active member for this provider` | The person was removed from the household in Settings, or their account type changed. An admin can add them again. |
 
 ### "Sign in did not finish. Please try again."
 
@@ -81,7 +81,7 @@ or tunnel at the new port.
 ### An `ALLOWED_MEMBERS` error at start-up
 
 Each entry must look like `provider:email`, with provider `google` or `microsoft`, separated by commas. The log says
-which entry is wrong.
+which entry is wrong. More than 12 entries is not an error: the extras are ignored and the log says so.
 
 ## Calendars
 
@@ -95,7 +95,9 @@ lost.
 ### Tasks do not show up in the calendar
 
 - Only tasks with a **date** go on a calendar, and only while the task's **Add to calendar** switch is on.
-- "Either of us" tasks go on both people's calendars (shown as free time); other tasks go on the assignee's calendar.
+- Anyone tasks go on the calendar of everyone they are open to (shown as free time); other tasks go on the assignee's calendar.
+- Removed someone but they still see Tandem events: their events are deleted within a few minutes. The empty
+  Household calendar stays in their account and can be deleted there.
 - Look for the calendar named **Household** in your calendar app; it may be hidden in the calendar list.
 - If an event was deleted in the calendar, Tandem detaches the task instead of recreating it: the task shows
   "Not on calendar" and its details offer **Add back**.
@@ -113,12 +115,12 @@ Changes are read back every 3 minutes. Only events in the **Household** calendar
 - On iPhone, web push only works when Tandem was added to the home screen and opened from there.
 - Non-urgent notifications wait for the end of quiet hours (21:30 to 07:00).
 - A task on a calendar reminds you through the calendar event 30 minutes ahead instead of a push.
-- "Partner finished something" is off by default; turn it on in Settings.
+- "Someone finished something" is off by default; turn it on in Settings.
 - If the `secrets/vapid_*` files were recreated, every device must turn notifications on again.
 
 ## Live updates
 
-If the other person's changes only appear after a reload, your proxy is buffering the event stream
+If other people's changes only appear after a reload, your proxy is buffering the event stream
 (`/api/events`). In nginx add `proxy_buffering off;` for that location (see
 [Getting started](/docs/getting-started/https#nginx)). Caddy and Cloudflare Tunnel work without changes.
 

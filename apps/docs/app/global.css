@@ -4,7 +4,7 @@
 
 /*
  * Tandem theme for the docs. Token values come from the app itself (web/app.css):
- * warm paper background, household green as the primary, blue and amber for the two members.
+ * warm paper background, household green as the primary, blue and amber for two of the members.
  * Light and dark follow Fumadocs' `.dark` class.
  */
 @theme {
@@ -109,7 +109,7 @@ body {
 }
 
 /*
- * The animated Tandem mark. The two members slide into the house once, then every 6 seconds
+ * The animated Tandem mark. Two of the members slide into the house once, then every 6 seconds
  * they lean together, hop, and a "done" badge pops and fades.
  */
 .tandem-mark .tm-a,

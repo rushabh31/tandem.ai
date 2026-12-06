@@ -20,7 +20,7 @@ Microsoft Graph, **delegated** permissions:
 
 | Permission | Why |
 |---|---|
-| `openid`, `email`, `profile` | Sign-in: who you are and your sign-in address (checked against `ALLOWED_MEMBERS`). |
+| `openid`, `email`, `profile` | Sign-in: who you are and your sign-in address (checked against the household's members). |
 | `offline_access` | Keep syncing while the app is closed (a refresh token). |
 | `User.Read` | Read your basic profile. |
 | `Calendars.ReadWrite` | Create the **Household** calendar and manage its events, and read when you are busy for the Week view. Tandem only writes to its own Household calendar, and the Week view shows busy blocks without titles. |
@@ -92,6 +92,6 @@ named **Household** in their Outlook calendar.
 | `AADSTS50011` (redirect URI mismatch) | The Web redirect URI does not exactly match `PUBLIC_URL/auth/microsoft/callback`. |
 | `AADSTS7000215` (invalid client secret) | You copied the Secret ID instead of the Value, or the secret expired. |
 | `unauthorized_client`: "The client does not exist or is not enabled for consumers" | The app's supported account types exclude personal accounts, or `MS_CLIENT_ID` is wrong. Register it with **Personal Microsoft accounts only** and copy the Application (client) ID. |
-| "This home is private" after Microsoft sign-in | The account's sign-in address does not match the `microsoft:` entry in `ALLOWED_MEMBERS`. Tandem compares both the `email` and the sign-in name Microsoft reports, in lower case. |
+| "This home is private" after Microsoft sign-in | The account's sign-in address does not match that person's Microsoft entry in the household (`ALLOWED_MEMBERS` or **Settings > Members**). Tandem compares both the `email` and the sign-in name Microsoft reports, in lower case. |
 
 More in [Troubleshooting](/docs/operations/troubleshooting).

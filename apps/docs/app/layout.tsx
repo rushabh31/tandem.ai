@@ -9,7 +9,7 @@ const jetbrains = JetBrains_Mono({ subsets: ['latin'], variable: '--font-jetbrai
 
 export const metadata: Metadata = {
   title: { template: `%s · ${appName} Docs`, default: `${appName} Docs` },
-  description: 'Documentation for Tandem, the self-hosted household task app for two.',
+  description: 'Documentation for Tandem, the self-hosted household task app.',
 };
 
 export default function Layout({ children }: LayoutProps<'/'>) {

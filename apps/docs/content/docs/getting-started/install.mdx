@@ -51,8 +51,8 @@ PUBLIC_URL=https://tandem.example.com
 TZ_HOME=America/New_York
 TZ=America/New_York
 
-# The only two accounts that can sign in, in member order.
-ALLOWED_MEMBERS=google:you@example.com,microsoft:partner@example.com
+# The people who can sign in, up to 12. More can be added later in Settings.
+ALLOWED_MEMBERS=google:alex@example.com,microsoft:sam@example.com
 MEMBER1_NAME=Alex
 MEMBER2_NAME=Sam
 
@@ -65,8 +65,9 @@ VAPID_SUBJECT=mailto:you@example.com
 ```
 
 - `PUBLIC_URL` must be exactly the address people type, with `https://` and no trailing slash.
-- `ALLOWED_MEMBERS` entries are `provider:email`. The email must be the account's verified address. Use
-  `google:` for both people if you both use Google.
+- `ALLOWED_MEMBERS` entries are `provider:email`, comma separated. The email must be the account's verified
+  address. People can mix providers. You can start with just yourself and add everyone else later in
+  **Settings > Members**.
 - `TZ_HOME` is the household time zone (an IANA name such as `Europe/London`). Set `TZ` to the same value so log
   timestamps match.
 

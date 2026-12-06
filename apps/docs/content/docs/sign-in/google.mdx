@@ -4,7 +4,7 @@ description: "Create the Google Cloud OAuth client that signs a person in and co
 ---
 
 Do this if at least one person signs in with a Google account. You create a small private OAuth app in Google
-Cloud, which takes about 10 minutes and costs nothing. One Google Cloud project serves both people if you both use
+Cloud, which takes about 10 minutes and costs nothing. One Google Cloud project serves everyone in the household who uses
 Google.
 
 
@@ -12,7 +12,7 @@ Google.
 
 | Scope | Why |
 |---|---|
-| `openid`, `email`, `profile` | Sign-in: who you are and your verified email address (checked against `ALLOWED_MEMBERS`). |
+| `openid`, `email`, `profile` | Sign-in: who you are and your verified email address (checked against the household's members). |
 | `https://www.googleapis.com/auth/calendar.app.created` | Create the **Household** calendar and manage events in it. Tandem cannot see or change any other calendar. |
 | `https://www.googleapis.com/auth/calendar.freebusy` | Read busy and free times of your primary calendar for the Week view. Event titles and details are not readable with this scope. |
 
@@ -62,10 +62,13 @@ Still under **Audience**, click **Publish app** and confirm, so that the publish
 <Callout type="warn">
 **Do not leave the app in "Testing".** In Testing mode Google expires refresh tokens after 7 days, so the calendar
 connection would break every week and the person would have to sign in again. Publishing does **not** make the app
-public in any useful sense: only the accounts in `ALLOWED_MEMBERS` can sign in to Tandem.
+public in any useful sense: only the people in your household can sign in to Tandem.
+
+While the app is still in Testing, Google only lets in accounts listed as **test users** in Google Cloud. Adding
+someone in Tandem does not add them there, so add each person's Google account as a test user (or publish the app).
 </Callout>
 
-You do not need to submit the app for verification. A private app used by two people works fine unverified.
+You do not need to submit the app for verification. A private app used by one household works fine unverified.
 
 ## 5. Create the OAuth client
 
@@ -112,7 +115,7 @@ You can confirm the app is yours: the screen shows the app name and the support 
 |---|---|
 | `Error 400: redirect_uri_mismatch` | The redirect URI in the client does not exactly match `PUBLIC_URL/auth/google/callback`. Check https vs http, the host and trailing slashes. |
 | `Error 403: access_denied` (app is in testing) | Publish the app (step 4), or add the account as a test user. |
-| "This home is private" after Google sign-in | The Google account's email does not match the `google:` entry in `ALLOWED_MEMBERS`. |
+| "This home is private" after Google sign-in | The Google account's email does not match that person's Google entry in the household (`ALLOWED_MEMBERS` or **Settings > Members**). |
 | Calendar disconnects after a week | The app is still in Testing mode. Publish it and sign in again. |
 
 More in [Troubleshooting](/docs/operations/troubleshooting).

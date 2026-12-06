@@ -1,6 +1,6 @@
 ---
 title: "Overview"
-description: "What you need, and the path from an empty server to both of you signed in."
+description: "What you need, and the path from an empty server to everyone signed in."
 ---
 
 This guide installs Tandem with Docker Compose on a Linux server or NAS, puts it behind HTTPS and walks through the
@@ -10,8 +10,8 @@ first sign-in. Plan on about 30 minutes, most of it in the Google and Microsoft 
 
 - An always-on Linux machine or NAS with **Docker** and **Docker Compose v2** (`docker compose version`).
 - A hostname for the app, for example `tandem.example.com`, and a way to serve it over **HTTPS** (see step 6).
-- Each person's sign-in account: a Google account or a personal Microsoft account. The two people can use
-  different providers.
+- Each person's sign-in account: a Google account or a personal Microsoft account. People can use different
+  providers.
 
 The image is built on your machine from the `Dockerfile` (Node 24). Nothing is pulled from a private
 registry.

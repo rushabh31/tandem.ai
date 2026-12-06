@@ -3,10 +3,10 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/tandem-banner-dark.gif">
   <source media="(prefers-color-scheme: light)" srcset="assets/tandem-banner-light.gif">
-  <img src="assets/tandem-banner-light.gif" alt="Tandem: run the house together. Add a task, assign it, it lands on both calendars, done." width="1000">
+  <img src="assets/tandem-banner-light.gif" alt="Tandem: run the house together. Add a task, assign it, it lands on the right calendar, done." width="1000">
 </picture>
 
-### A self-hosted task app for two. Every chore has an owner, and every date is on both your calendars.
+### A self-hosted task app for your household. Every chore has an owner, and every date is on that person's calendar.
 
 **[Website](https://rushabh.info/tandem.ai/)** · **[Docs](https://rushabh.info/tandem.ai/docs/)** · **[Getting started](https://rushabh.info/tandem.ai/docs/getting-started/)**
 
@@ -27,7 +27,7 @@ Share and assign chores, let them repeat, and see every task in your own Google 
 
 ## What it is
 
-- One person can use a Google account and the other a personal Microsoft (Outlook.com) account, or both can use the same provider.
+- Each person signs in with a Google account or a personal Microsoft (Outlook.com) account; people can mix providers.
 - Each person signs in with that account, and the same sign-in connects their calendar. No extra passwords.
 - Everything runs in one Docker container on your own server, with one SQLite file for data.
 
@@ -35,14 +35,15 @@ Share and assign chores, let them repeat, and see every task in your own Google 
 
 | | |
 |---|---|
-| **Assign** | Give a task to one person, to "either of us" (whoever claims it with "I'll take it"), or let it alternate ("take turns"). |
+| **Assign** | Give a task to one person, to anyone (whoever claims it with "I'll take it"), to a few specific people, or let it take turns in an order you choose. |
+| **Members** | Add up to 12 people in Settings. Each gets their own colour, shape and calendar. |
 | **Repeat** | Repeat on a schedule (every Tuesday, the 1st of the month) or a set time after it was last done. |
 | **Calendars** | Tasks with a date appear in a **Household** calendar that Tandem creates in each person's own calendar. Move the event and the task moves too. |
 | **Quick add** | Type `trash out every tue 8pm sam` and Tandem fills in the title, person, date, time and repeat. Works without any AI. |
-| **Views** | **Today** (overdue, today, upcoming), **Household** (who has what this week, and how balanced it is), **Week** (both people's busy times, never event titles). |
+| **Views** | **Today** (overdue, today, upcoming), **Household** (who has what this week, and how balanced it is), **Week** (everyone's busy times, never event titles). |
 | **Details** | Notes, checklists (subtasks), snooze, undo, and a short activity history on every task. |
-| **Notifications** | Web Push when something is assigned to you, when your partner finishes something, and an optional morning digest. Timed tasks remind you 30 minutes ahead (through the calendar event, or by push when the task is not on a calendar). Quiet hours hold non-urgent pushes until morning. |
-| **Live** | Changes show up on the other person's screen right away. Installable on phones (PWA), phone and desktop layouts, light and dark themes. |
+| **Notifications** | Web Push when something is assigned to you, when someone finishes something, and an optional morning digest. Timed tasks remind you 30 minutes ahead (through the calendar event, or by push when the task is not on a calendar). Quiet hours hold non-urgent pushes until morning. |
+| **Live** | Changes show up on everyone's screens right away. Installable on phones (PWA), phone and desktop layouts, light and dark themes. |
 | **Assistant (optional)** | With an Anthropic API key: smarter quick add, break a job into steps, suggest a fairer split, plan the week into free slots, answer questions, write the daily line. It only proposes; nothing changes until someone taps Apply. A monthly budget cap switches it off automatically. |
 
 <p align="center">
@@ -69,7 +70,8 @@ Share and assign chores, let them repeat, and see every task in your own Google 
 ```
 
 - **Sign-in is the calendar connect.** OAuth 2.0 / OpenID Connect with PKCE, state and nonce, for Google and for
-  Microsoft personal accounts. Only the two addresses in `ALLOWED_MEMBERS` can sign in. Refresh tokens are stored
+  Microsoft personal accounts. Only the people in the household can sign in: the addresses in `ALLOWED_MEMBERS`
+  and anyone an admin adds in Settings. Refresh tokens are stored
   encrypted (AES-256-GCM) with a key that lives in a separate secrets folder.
 - **Calendar sync.** Every change queues a job in an outbox ("make this person's event match the task"), retried
   with backoff. Event ids are deterministic, so retries never create duplicates. Google gets a calendar named
@@ -117,8 +119,8 @@ Settings come from environment variables (`.env`). Generated secrets are files i
 | Variable | Default | Purpose |
 |---|---|---|
 | `PUBLIC_URL` (or `APP_URL`) | `http://localhost:8080` | Public origin. OAuth redirect URIs (`PUBLIC_URL/auth/<provider>/callback`) and secure cookies derive from it. Use https. |
-| `ALLOWED_MEMBERS` | (empty) | `provider:email,provider:email` with provider `google` or `microsoft`. Entry 1 is member 1, entry 2 is member 2. Nobody else can sign in. |
-| `MEMBER1_NAME`, `MEMBER2_NAME` | `Alex`, `Sam` | Display names. `MEMBER1_INITIAL`, `MEMBER2_INITIAL` override the avatar letter. |
+| `ALLOWED_MEMBERS` | (empty) | People who may sign in, `provider:email`, comma separated, any number up to 12; provider is `google` or `microsoft`. Read at start-up; new entries are added as admins. Removing an entry does not remove the person; do that in Settings. |
+| `MEMBERn_NAME`, `MEMBERn_INITIAL` | `Alex`, `Sam`, then the email name | Name and avatar letters for entry n when it is first created. Rename later in Settings. |
 | `TZ_HOME` | `UTC` | Household time zone for due dates, quiet hours, digests and the scheduler. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | (empty) | Google OAuth client (Web application). Empty hides the Google button. |
 | `MS_CLIENT_ID`, `MS_CLIENT_SECRET` | (empty) | Microsoft Entra app (personal accounts). Empty hides the Microsoft button. |
@@ -149,7 +151,7 @@ Needs Node 22 or newer.
 ```sh
 cd server
 npm ci
-AUTH_DEV_LOGIN=1 CALENDAR_PROVIDER=fake npm run dev     # http://localhost:8080, "Dev login" as member 1 or 2
+AUTH_DEV_LOGIN=1 CALENDAR_PROVIDER=fake npm run dev     # http://localhost:8080, "Dev login" as any member
 npm test                                                # node:test, in-memory SQLite, no network
 ```
 
@@ -165,7 +167,7 @@ See [Development](https://rushabh.info/tandem.ai/docs/reference/development/) fo
 
 ## Security
 
-- Only the allowlisted accounts can sign in. The provider must report the email as verified, and the first
+- Only the household's accounts can sign in. The provider must report the email as verified, and the first
   sign-in binds the member to the account's stable ID.
 - Sessions are random tokens in an HttpOnly, SameSite=Lax cookie (Secure over https), stored hashed.
 - Every state-changing API call needs an `X-Tandem: 1` header and a same-origin `Origin`. Strict Content Security

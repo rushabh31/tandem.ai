@@ -1,7 +1,7 @@
 import type { CSSProperties } from 'react';
 import { TandemIcon } from './logo';
 
-// Member colours from the app (web/app.css): member 1 blue, member 2 amber, "either" neutral.
+// Member colours from the app (web/app.css): look 1 blue, look 2 amber, "anyone" (key either) neutral.
 export const memberColors = {
   one: '#2B59C3',
   two: '#B4530A',

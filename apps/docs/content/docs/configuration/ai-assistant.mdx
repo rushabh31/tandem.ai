@@ -14,7 +14,7 @@ Tandem can also make suggestions with Claude models.
 |---|---|---|
 | **Smarter quick add.** Understands looser phrasing when you tap Add, and may ask a short clarifying question. Falls back to the built-in parser if the call fails. | Quick add | `AI_MODEL_FAST` |
 | **Break into steps.** Suggests a checklist for a bigger job, skipping steps that already exist. | Task details | `AI_MODEL_FAST` |
-| **Balance the week.** If the split of open tasks is clearly uneven, suggests up to 3 tasks to move to the other person. | Household | `AI_MODEL_SMART` |
+| **Balance the week.** If the split of open tasks is clearly uneven, suggests up to 3 tasks to move to people with less on their plate. | Household | `AI_MODEL_SMART` |
 | **Plan.** Places unscheduled tasks into times when the right person is free. | Week | `AI_MODEL_SMART` |
 | **Ask.** Answers a question about your tasks in a few sentences ("what's left for the weekend?"). Read only. | Ask | `AI_MODEL_SMART` |
 | **Daily digest.** A short headline and one or two sentences for each person's day. | Today and the morning push | `AI_MODEL_SMART` |
@@ -78,7 +78,7 @@ Set a spend limit on the Anthropic side as well.
 
 Only what each feature needs:
 
-- The household time zone and the two members' ids and display names.
+- The household time zone and the members' ids and display names.
 - For quick add, the line you typed.
 - For the other features, the relevant open tasks: title, notes (first 300 characters), who it belongs to, due
   date and time, and whether it repeats. Balance also sends how many tasks each person completed in the last 28 days; planning also sends the free time slots (times only, never event titles).

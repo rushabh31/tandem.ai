@@ -1,4 +1,4 @@
-// The Tandem mark: a green tile with a white house, and the household's two members inside it
+// The Tandem mark: a green tile with a white house, and two of the household's members inside it
 // (the blue circle and the amber square, as in the app). With `animated`, the two slide in,
 // then every few seconds lean together and a "done" badge pops (CSS in app/global.css).
 export function TandemIcon({

@@ -68,11 +68,11 @@ test('outbox backoff grows with jitter', () => {
 });
 
 test('config: allowlist parsing and production defaults', () => {
-  assert.deepEqual(parseAllowlist('google:A@x.com, microsoft:b@example.org'), [
-    { slot: 1, provider: 'google', email: 'a@x.com' },
+  assert.deepEqual(parseAllowlist('google:A@example.com, microsoft:b@example.org'), [
+    { slot: 1, provider: 'google', email: 'a@example.com' },
     { slot: 2, provider: 'microsoft', email: 'b@example.org' },
   ]);
-  assert.throws(() => parseAllowlist('github:a@x.com'));
+  assert.throws(() => parseAllowlist('github:a@example.com'));
   const c = loadConfig({ NODE_ENV: 'production', AUTH_DEV_LOGIN: '1', PUBLIC_URL: 'https://tandem.example.com/' });
   assert.equal(c.devLogin, false, 'dev login can never be on in production');
   assert.equal(c.dataDir, '/data');

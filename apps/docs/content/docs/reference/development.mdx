@@ -20,9 +20,10 @@ npm ci
 AUTH_DEV_LOGIN=1 CALENDAR_PROVIDER=fake npm run dev
 ```
 
-Open [http://localhost:8080](http://localhost:8080) and use **Dev login** as member 1 or 2 (use two browser profiles to be both people).
+Open [http://localhost:8080](http://localhost:8080) and use **Dev login** as any member (use separate browser profiles to be several people). Set `ALLOWED_MEMBERS`
+with more entries, or add people in Settings, to try a bigger household.
 
-- `AUTH_DEV_LOGIN=1` adds the dev login buttons (`/auth/dev?as=1`, `?as=2`). It is ignored in production.
+- `AUTH_DEV_LOGIN=1` adds a dev login link for every member (`/auth/dev?as=<slot>`). It is ignored in production.
 - `CALENDAR_PROVIDER=fake` gives each member an in-memory calendar, so the sync code runs without Google or
   Microsoft. Each member shows as connected.
 - Without secret files, throwaway secrets are used and sessions end when the server restarts. To keep them:

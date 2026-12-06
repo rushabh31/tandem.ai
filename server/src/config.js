@@ -11,7 +11,7 @@ const num = (v, d) => (v == null || v === '' || Number.isNaN(Number(v)) ? d : Nu
 export const MAX_MEMBERS = 12;
 
 /**
- * Parse ALLOWED_MEMBERS=google:a@x.com,microsoft:b@y.com into ordered entries. Entry i carries slot i+1, which is used
+ * Parse ALLOWED_MEMBERS=google:alex@example.com,microsoft:sam@example.com into ordered entries. Entry i carries slot i+1, which is used
  * only to adopt the existing member rows of a v1 database (see domain/members.js syncMembersFromEnv).
  */
 export function parseAllowlist(raw) {

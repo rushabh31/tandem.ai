@@ -15,7 +15,7 @@ Generated secrets (keys) are **files**, not variables: see [Secret files](#secre
 | Variable | Default | Description |
 |---|---|---|
 | `PUBLIC_URL` | `http://localhost:8080` | The public origin people open, e.g. `https://tandem.example.com` (no trailing slash). OAuth redirect URIs are `PUBLIC_URL/auth/google/callback` and `PUBLIC_URL/auth/microsoft/callback`. Cookies are marked Secure when it starts with `https://`, and state-changing requests must come from this origin. `APP_URL` is accepted as an alias. |
-| `ALLOWED_MEMBERS` | (empty) | Who can sign in, in member order. See [Allowlist](#allowlist). |
+| `ALLOWED_MEMBERS` | (empty) | People who may sign in, `provider:email`, comma separated, any number up to 12. Read at start-up; new entries are added as admins. Removing an entry does not remove the person; do that in Settings. See [Allowlist](#allowlist). |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | (empty) | Google OAuth client, type Web application. Both empty: the Google button is hidden. See [Google setup](/docs/sign-in/google). |
 | `MS_CLIENT_ID`, `MS_CLIENT_SECRET` | (empty) | Microsoft Entra app for personal accounts. Use the secret's **Value**. Both empty: the Microsoft button is hidden. See [Microsoft setup](/docs/sign-in/microsoft). |
 
@@ -23,8 +23,8 @@ Generated secrets (keys) are **files**, not variables: see [Secret files](#secre
 
 | Variable | Default | Description |
 |---|---|---|
-| `MEMBER1_NAME`, `MEMBER2_NAME` | `Alex`, `Sam` | Display names, also used by quick add ("... sam" assigns to Sam). |
-| `MEMBER1_INITIAL`, `MEMBER2_INITIAL` | first letter of the name | Avatar letter. |
+| `MEMBERn_NAME` | `Alex`, `Sam`, then the email's name | Name for entry n of `ALLOWED_MEMBERS` when that person is first created. Quick add uses names ("... sam" assigns to Sam). Rename later in Settings. |
+| `MEMBERn_INITIAL` | first letter of the name | Avatar letters (one or two) for entry n when that person is first created. |
 | `TZ_HOME` | `UTC` | IANA time zone of the household. Due dates, "today", quiet hours, the morning digest and the scheduler all use it. |
 | `TZ` | `UTC` (in the image) | Container time zone, used for log timestamps. Set it to the same value as `TZ_HOME`. |
 | `VAPID_SUBJECT` | `mailto:owner@example.invalid` | Contact address Tandem gives to Web Push services (a `mailto:` or `https:` URL). |
@@ -63,27 +63,34 @@ See [AI assistant](/docs/configuration/ai-assistant).
 | Variable | Default | Description |
 |---|---|---|
 | `CALENDAR_PROVIDER` | `live` | `fake` gives each member an in-memory calendar so the sync code runs without Google or Microsoft. |
-| `AUTH_DEV_LOGIN` | off | `1` shows "Dev login" buttons (`/auth/dev?as=1` and `?as=2`). It can never be on when `NODE_ENV=production`. |
+| `AUTH_DEV_LOGIN` | off | `1` shows a "Dev login" link for every member (`/auth/dev?as=<slot>`). It can never be on when `NODE_ENV=production`. |
 
 ## Allowlist
 
-`ALLOWED_MEMBERS` lists the accounts that may sign in, comma separated, each as `provider:email`:
+`ALLOWED_MEMBERS` lists accounts that may sign in, comma separated, each as `provider:email`, up to 12:
 
 ```ini
-ALLOWED_MEMBERS=google:you@example.com,microsoft:partner@example.com
+ALLOWED_MEMBERS=google:alex@example.com,microsoft:sam@example.com,google:jordan@example.com
 ```
 
-- `provider` is `google` or `microsoft`. Both people may use the same provider.
-- Entry 1 becomes member 1 (`MEMBER1_NAME`), entry 2 becomes member 2. Keep the order stable.
+- `provider` is `google` or `microsoft`. People can mix providers.
+- Tandem reads the list at start-up and only ever **adds**: an entry that has never been in the household becomes a
+  new member, as an admin. `MEMBERn_NAME` and `MEMBERn_INITIAL` are used once, when that person is created; rename
+  people later in Settings.
+- Deleting an entry does **not** remove that person. Remove people in the app (**Settings > Members**), which also
+  signs them out and tidies up their tasks and calendar. Admins can add people there too, without a restart.
+- An entry for someone who was removed in the app is ignored (the log says so).
+- If every admin is locked out, add an entry for yourself and restart: it creates a new admin.
+- More than 12 entries: the extras are ignored and the log says so.
 - Emails are compared case-insensitively. The provider must report the address as verified. For Microsoft,
   Tandem compares both the `email` claim and the sign-in name.
 - The first successful sign-in binds the member to that account's stable ID at the provider. Later sign-ins match
   on that ID, so a changed email alias at the provider does not lock anyone out.
 - A member stays bound to that account. Signing in as the same member with a *different* account of the same
-  provider is refused, and so is changing a bound member's provider in `ALLOWED_MEMBERS`. Changing which account a
-  member uses is not available in the app; it means removing the old row from the `accounts` table of the database.
-- Anyone else is sent back to the sign-in page with "This home is private. Sign in with the account that was
-  added for you."
+  provider is refused. To move someone to another account, remove them in Settings and add them again with the new
+  one (an admin can still change the account of a person who has not signed in yet).
+- Anyone who is not in the household is sent back to the sign-in page with "This home is private. Sign in with
+  the account that was added for you."
 
 ## Secret files
 
@@ -99,7 +106,7 @@ one and never prints a value:
 | `anthropic_api_key` | Optional, created by you: the Anthropic API key, as an alternative to the variable. |
 
 <Callout type="warn">
-**Do not delete or lose the secrets folder.** Without `token_enc_key` both people must reconnect their calendars;
+**Do not delete or lose the secrets folder.** Without `token_enc_key` everyone must reconnect their calendars;
 without the VAPID keys every device must turn notifications on again. Back it up together with `data/`.
 </Callout>
 
@@ -116,5 +123,5 @@ These are not environment variables; they are fixed defaults stored in the datab
 | Quiet hours (non-urgent pushes wait until the end) | 21:30 to 07:00 |
 | Reminder before a timed task | 30 minutes (as a calendar reminder, or a push if the task is not on a calendar) |
 
-Per person, in **Settings** in the app: notifications for assigned tasks, due soon and "partner finished
-something", the morning digest and its time (default 07:30). Household-wide: the assistant on or off.
+Per person, in **Settings** in the app: notifications for assigned tasks, due soon and "someone finished
+something", the morning digest and its time (default 07:30). Household-wide, for admins: the assistant on or off.
