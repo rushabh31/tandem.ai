@@ -14,13 +14,15 @@ const fields = {
   durationMin: z.number().int().min(5).max(1440),
   repeat: Repeat.nullable(),
   calendar: z.boolean(),
+  // either: the group it is open to (null = whole household); turns: the order of the rota.
+  memberIds: z.array(zId).max(12).nullable(),
 };
 const CreateBody = z.object({
   ...fields,
   title: zTitle,
   who: Who.default('member'),
   subtasks: z.array(zTitle).max(30).optional(),
-}).partial({ notes: true, assigneeId: true, dueDate: true, dueTime: true, durationMin: true, repeat: true, calendar: true }).strip();
+}).partial({ notes: true, assigneeId: true, dueDate: true, dueTime: true, durationMin: true, repeat: true, calendar: true, memberIds: true }).strip();
 const PatchBody = z.object({ rev: z.number().int().min(1), ...fields }).partial().required({ rev: true }).strip();
 const Scope = z.object({ scope: z.enum(['open', 'done', 'all']).default('open') });
 const IdParam = z.object({ id: zId });

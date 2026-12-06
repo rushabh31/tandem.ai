@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { setupPair, accountOf, linkOf } from './helpers.js';
+import { setupPair, setupHousehold, accountOf, linkOf } from './helpers.js';
 import { ReauthRequiredError } from '../src/sync/errors.js';
 
 async function synced(h, taskId) {
@@ -95,7 +95,7 @@ test('outbox: jobs coalesce, and 8 failures mark the link as error', async () =>
   await h.close();
 });
 
-test('who=either puts the event on both calendars', async () => {
+test('who=either (anyone) puts the event on both calendars', async () => {
   const h = await setupPair();
   const t = (await h.a.post('/api/tasks', { title: 'Groceries', who: 'either', assigneeId: null, dueDate: '2026-12-08' })).body.task;
   await synced(h, t.id);
@@ -103,7 +103,7 @@ test('who=either puts the event on both calendars', async () => {
   const e2 = h.fake.events(accountOf(h.ctx, h.m2.id).id);
   assert.equal(e1.length, 1);
   assert.equal(e2.length, 1);
-  assert.equal(e1[0].title, 'Groceries (either of us)');
+  assert.equal(e1[0].title, 'Groceries (anyone)');
   assert.equal(e1[0].allDay, true);
   assert.equal(e1[0].start, '2026-12-08');
   assert.equal(e1[0].end, '2026-12-09');
@@ -259,5 +259,75 @@ test('/api/week returns busy per member and free slots, both-free first', async 
   const busyEnd = Date.parse('2026-12-08T16:00:00Z');
   assert.ok(!slots.some((s) => s.memberIds.includes(h.m1.id) && Date.parse(s.start) < busyEnd && Date.parse(s.end) > busyStart));
   assert.equal((await h.a.get('/api/week?from=bad')).status, 400);
+  await h.close();
+});
+
+test('three members: a whole-household anyone task is on three calendars; claiming leaves one', async () => {
+  const h = await setupHousehold(3);
+  const [alex, sam] = h.clients;
+  const accts = h.members.map((m) => accountOf(h.ctx, m.id));
+  const t = (await alex.post('/api/tasks', { title: 'Groceries', who: 'either', dueDate: '2026-12-08' })).body.task;
+  await h.ctx.outbox.drain();
+  for (const a of accts) {
+    const evs = h.fake.events(a.id);
+    assert.equal(evs.length, 1);
+    assert.equal(evs[0].title, 'Groceries (anyone)');
+    assert.equal(evs[0].transparent, true);
+  }
+  await sam.post(`/api/tasks/${t.id}/claim`);
+  await h.ctx.outbox.drain();
+  assert.deepEqual(accts.map((a) => h.fake.events(a.id).length), [0, 1, 0]);
+  assert.equal(h.fake.events(accts[1].id)[0].title, 'Groceries');
+  await h.close();
+});
+
+test('a group of two out of three: events only in their calendars, titled with the group; changing the group moves them', async () => {
+  const h = await setupHousehold(3);
+  const [alex] = h.clients;
+  const [mA, mS, mJ] = h.members;
+  const accts = h.members.map((m) => accountOf(h.ctx, m.id));
+  const t = (await alex.post('/api/tasks', { title: 'Call plumber', who: 'either', memberIds: [mA.id, mS.id], dueDate: '2026-12-08' })).body.task;
+  await h.ctx.outbox.drain();
+  assert.deepEqual(accts.map((a) => h.fake.events(a.id).map((e) => e.title)), [['Call plumber (Alex or Sam)'], ['Call plumber (Alex or Sam)'], []]);
+  await alex.patch(`/api/tasks/${t.id}`, { rev: t.rev, memberIds: [mS.id, mJ.id] });
+  await h.ctx.outbox.drain();
+  assert.deepEqual(accts.map((a) => h.fake.events(a.id).map((e) => e.title)), [[], ['Call plumber (Sam or Jordan)'], ['Call plumber (Sam or Jordan)']]);
+  await h.close();
+});
+
+test('a member who connects a calendar later receives the open whole-household tasks', async () => {
+  const h = await setupHousehold(2);
+  const [alex] = h.clients;
+  await alex.post('/api/tasks', { title: 'Recycling', who: 'either', dueDate: '2026-12-10' });
+  const jordan = (await alex.post('/api/members', { name: 'Jordan', provider: 'google', email: 'jordan@example.com' })).body.member;
+  await h.ctx.outbox.drain();
+  const acct = h.ctx.accounts.connect({ memberId: jordan.id, provider: 'google', sub: 'g-jordan', email: 'jordan@example.com', tokens: { refreshToken: 'r', accessToken: 'a', expiresIn: 3600 } });
+  await h.ctx.outbox.drain();
+  const evs = h.fake.events(acct.id);
+  assert.equal(evs.length, 1);
+  assert.equal(evs[0].title, 'Recycling (anyone)');
+  await h.close();
+});
+
+test('/api/week with three members: busy per member, everyone-free slots first, nobody offered inside their busy time', async () => {
+  const h = await setupHousehold(3);
+  const [alex] = h.clients;
+  const [mA, mS, mJ] = h.members;
+  h.fake.setBusy(accountOf(h.ctx, mJ.id).id, [{ start: '2026-12-08T14:00:00Z', end: '2026-12-08T16:00:00Z' }]);
+  await alex.post('/api/tasks', { title: 'Timed', who: 'member', assigneeId: mS.id, dueDate: '2026-12-08', dueTime: '12:00', durationMin: 60 });
+  await alex.post('/api/tasks', { title: 'Open timed', who: 'either', dueDate: '2026-12-08', dueTime: '13:00' });
+  const r = await alex.get('/api/week?from=2026-12-07&days=7');
+  assert.deepEqual(Object.keys(r.body.busy).sort(), [mA.id, mS.id, mJ.id].sort());
+  assert.deepEqual(r.body.busy[mA.id], [], 'anyone tasks are nobody\'s busy time');
+  assert.deepEqual(r.body.busy[mS.id], [{ start: '2026-12-08T17:00:00Z', end: '2026-12-08T18:00:00Z' }]);
+  const slots = r.body.slots;
+  const firstPartial = slots.findIndex((s) => s.memberIds.length < 3);
+  assert.ok(firstPartial > 0 && slots.slice(firstPartial).every((s) => s.memberIds.length === 1));
+  const busy = Object.fromEntries(Object.entries(r.body.busy).map(([k, v]) => [k, v.map((b) => [Date.parse(b.start), Date.parse(b.end)])]));
+  for (const s of slots) {
+    for (const id of s.memberIds) {
+      assert.ok(!busy[id].some(([bs, be]) => Date.parse(s.start) < be && Date.parse(s.end) > bs), 'no slot lists a member inside their busy time');
+    }
+  }
   await h.close();
 });

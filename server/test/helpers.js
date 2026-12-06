@@ -58,7 +58,7 @@ export function fakeOAuth() {
   return o;
 }
 
-export async function setup({ env = {}, ai = null, now = NOW, oauth: oauthOverride = null } = {}) {
+export async function setup({ env = {}, ai = null, now = NOW, oauth: oauthOverride = null, db: dbOverride = null } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), 'tandem-test-'));
   const config = loadConfig({
     NODE_ENV: 'test',
@@ -78,7 +78,7 @@ export async function setup({ env = {}, ai = null, now = NOW, oauth: oauthOverri
   const push = fakePushSender();
   const oauth = oauthOverride || fakeOAuth();
   const events = [];
-  const db = await openDb(':memory:');
+  const db = dbOverride || await openDb(':memory:');
   const ctx = await createContext(config, { db, clock, fakeProvider: fake, pushSender: push, oauth, aiClient: ai });
   const origPublish = ctx.bus.publish.bind(ctx.bus);
   ctx.bus.publish = (event, opts) => { events.push({ event, opts }); return origPublish(event, opts); };
@@ -131,3 +131,23 @@ export async function setupPair(opts) {
 
 export const accountOf = (ctx, memberId) => ctx.accounts.forMember(memberId);
 export const linkOf = (ctx, taskId, accountId) => ctx.db.prepare('SELECT * FROM calendar_links WHERE task_id = ? AND account_id = ?').get(taskId, accountId);
+
+/** Placeholder people for bigger households. */
+export const NAMES = ['Alex', 'Sam', 'Jordan', 'Riley', 'Casey', 'Morgan', 'Taylor', 'Jamie', 'Drew', 'Quinn', 'Avery', 'Blake'];
+
+/** ALLOWED_MEMBERS and MEMBERn_NAME for n people (alternating Google and Microsoft, example.com addresses). */
+export function householdEnv(n) {
+  const env = {
+    ALLOWED_MEMBERS: NAMES.slice(0, n).map((nm, i) => `${i % 2 ? 'microsoft' : 'google'}:${nm.toLowerCase()}@example.com`).join(','),
+  };
+  NAMES.slice(0, n).forEach((nm, i) => { env[`MEMBER${i + 1}_NAME`] = nm; });
+  return env;
+}
+
+/** n members from env, each signed in by dev login; clients[i] is member slot i+1. */
+export async function setupHousehold(n, opts = {}) {
+  const h = await setup({ ...opts, env: { ...householdEnv(n), ...(opts.env || {}) } });
+  const clients = [];
+  for (let i = 1; i <= n; i++) clients.push(await login(h.app, i));
+  return { ...h, clients, members: h.ctx.members.list() };
+}

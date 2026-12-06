@@ -6,6 +6,7 @@ import fastifyRateLimit from '@fastify/rate-limit';
 import { HttpError, errorBody } from './errors.js';
 import authRoutes from './routes/auth.js';
 import coreRoutes from './routes/core.js';
+import memberRoutes from './routes/members.js';
 import taskRoutes from './routes/tasks.js';
 import calendarRoutes from './routes/calendar.js';
 import aiRoutes from './routes/ai.js';
@@ -136,6 +137,7 @@ export async function buildApp(ctx, { logger = false } = {}) {
   const opts = { ctx };
   await app.register(authRoutes, opts);
   await app.register(coreRoutes, opts);
+  await app.register(memberRoutes, opts);
   await app.register(taskRoutes, opts);
   await app.register(calendarRoutes, opts);
   await app.register(aiRoutes, opts);

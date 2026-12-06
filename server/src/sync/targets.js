@@ -2,7 +2,6 @@
 export function createTargets(ctx) {
   const { db } = ctx;
   const accountOf = db.prepare("SELECT * FROM accounts WHERE member_id = ? AND status != 'disconnected' ORDER BY updated_at DESC LIMIT 1");
-  const memberIds = db.prepare('SELECT id FROM members ORDER BY slot');
   const linksOf = db.prepare('SELECT * FROM calendar_links WHERE task_id = ?');
   const pendingJobs = db.prepare("SELECT COUNT(*) AS n FROM sync_jobs WHERE task_id = ? AND state IN ('queued', 'running')");
   const lastJob = db.prepare('SELECT state FROM sync_jobs WHERE task_id = ? AND account_id = ? ORDER BY id DESC LIMIT 1');
@@ -10,11 +9,13 @@ export function createTargets(ctx) {
   const api = {
     accountForMember: (memberId) => accountOf.get(memberId),
 
-    /** Member ids whose calendar should show the task (ignores whether they have a calendar). */
+    /**
+     * Member ids whose calendar should show the task (ignores whether they have a calendar): the task's audience.
+     * targets is built before tasks in context.js, so the task service is looked up here, at call time.
+     */
     memberTargets(task) {
       if (!task || task.deleted_at || !task.calendar_on || !task.due_date) return [];
-      if (task.who === 'either') return memberIds.all().map((r) => r.id);
-      return task.assignee_id ? [task.assignee_id] : [];
+      return ctx.tasks.audience(task);
     },
 
     /** Account rows that should hold an event (only one event per task: the open instance of a series is its own task). */

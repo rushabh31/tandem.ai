@@ -8,7 +8,12 @@ const serverRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const bool = (v, d = false) => (v == null || v === '' ? d : /^(1|true|yes|on)$/i.test(String(v)));
 const num = (v, d) => (v == null || v === '' || Number.isNaN(Number(v)) ? d : Number(v));
 
-/** Parse ALLOWED_MEMBERS=google:a@x.com,microsoft:b@y.com into ordered entries (entry i is member slot i+1). */
+export const MAX_MEMBERS = 12;
+
+/**
+ * Parse ALLOWED_MEMBERS=google:a@x.com,microsoft:b@y.com into ordered entries. Entry i carries slot i+1, which is used
+ * only to adopt the existing member rows of a v1 database (see domain/members.js syncMembersFromEnv).
+ */
 export function parseAllowlist(raw) {
   return String(raw || '')
     .split(',')
@@ -25,6 +30,30 @@ export function parseAllowlist(raw) {
     });
 }
 
+/** Default name for a person first created from an env entry: the email's local part up to the first non-letter. */
+function nameFromEmail(email) {
+  const m = /^[a-z]+/i.exec(String(email || '').split('@')[0]);
+  if (!m) return null;
+  return m[0].charAt(0).toUpperCase() + m[0].slice(1).toLowerCase();
+}
+
+/**
+ * One entry per allowlist entry (at most 12), or two demo entries with no identity when the allowlist is empty
+ * (dev login and tests). MEMBERn_NAME and MEMBERn_INITIAL are used only when a member is first created.
+ */
+function memberEntries(env, allowlist) {
+  const defaultNames = ['Alex', 'Sam'];
+  const count = Math.min(allowlist.length || 2, MAX_MEMBERS);
+  const out = [];
+  for (let i = 1; i <= count; i++) {
+    const entry = allowlist[i - 1] || null;
+    const name = String(env[`MEMBER${i}_NAME`] || defaultNames[i - 1] || nameFromEmail(entry?.email) || `Member ${i}`).trim().slice(0, 40);
+    const initial = env[`MEMBER${i}_INITIAL`] ? String(env[`MEMBER${i}_INITIAL`]).trim().slice(0, 2) || null : null;
+    out.push({ slot: i, name, initial, provider: entry?.provider || null, email: entry?.email || null });
+  }
+  return out;
+}
+
 function findWebDir(env) {
   if (env.WEB_DIR) return resolve(env.WEB_DIR);
   for (const c of [join(serverRoot, 'web'), join(serverRoot, '..', 'web')]) if (existsSync(join(c, 'index.html'))) return c;
@@ -37,13 +66,7 @@ export function loadConfig(env = process.env) {
   // PUBLIC_URL (APP_URL is accepted as an alias).
   const publicUrl = (env.PUBLIC_URL || env.APP_URL || `http://localhost:${num(env.PORT, 8080)}`).replace(/\/+$/, '');
   const allowlist = parseAllowlist(env.ALLOWED_MEMBERS);
-  const memberCount = Math.max(2, allowlist.length);
-  const defaultNames = ['Alex', 'Sam'];
-  const members = [];
-  for (let i = 1; i <= memberCount; i++) {
-    const name = (env[`MEMBER${i}_NAME`] || defaultNames[i - 1] || `Member ${i}`).trim();
-    members.push({ slot: i, name, initial: (env[`MEMBER${i}_INITIAL`] || name[0] || '?').toUpperCase() });
-  }
+  const members = memberEntries(env, allowlist);
   const dataDir = resolve(env.DATA_DIR || (production ? '/data' : join(serverRoot, 'data')));
   return {
     env: nodeEnv,
@@ -61,6 +84,7 @@ export function loadConfig(env = process.env) {
     tz: env.TZ_HOME || 'UTC',
     allowlist,
     members,
+    membersOverflow: Math.max(0, allowlist.length - MAX_MEMBERS),
     devLogin: bool(env.AUTH_DEV_LOGIN) && !production,
     google: { clientId: env.GOOGLE_CLIENT_ID || '', clientSecret: env.GOOGLE_CLIENT_SECRET || '' },
     microsoft: { clientId: env.MS_CLIENT_ID || '', clientSecret: env.MS_CLIENT_SECRET || '' },

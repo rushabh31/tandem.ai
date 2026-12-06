@@ -6,7 +6,7 @@ test('/api/config is public and lists providers and dev login', async () => {
   const h = await setup();
   const r = await client(h.app).get('/api/config');
   assert.equal(r.status, 200);
-  assert.deepEqual(r.body, { providers: { google: false, microsoft: false }, devLogin: true, appName: 'Tandem' });
+  assert.deepEqual(r.body, { providers: { google: false, microsoft: false }, devLogin: true, appName: 'Tandem', devMembers: [{ slot: 1, name: 'Alex' }, { slot: 2, name: 'Sam' }] });
   await h.close();
 });
 
@@ -196,5 +196,66 @@ test('OAuth: start redirects with PKCE and state; callback signs in allowlisted,
   identity = { sub: 'g-1', emails: ['renamed@example.com'], emailVerified: true };
   r = await cb(s4.u.searchParams.get('state'), s4.cookie);
   assert.equal(r.headers.location, '/');
+  await h.close();
+});
+
+test('OAuth: members added in the app can sign in; removed members cannot; an edited invite uses the new email only', async () => {
+  const { createOAuth } = await import('../src/auth/oauth.js');
+  const { loadConfig } = await import('../src/config.js');
+  const env = { GOOGLE_CLIENT_ID: 'test-client', GOOGLE_CLIENT_SECRET: 'test-secret', ALLOWED_MEMBERS: 'google:alex@example.com' };
+  const real = createOAuth(loadConfig({ ...env, PUBLIC_URL: 'http://localhost:8080' }));
+  let identity = null;
+  const oauth = { ...real, exchangeCode: async () => ({ identity, tokens: { refreshToken: 'r', accessToken: 'a', expiresIn: 3600 } }) };
+  const h = await setup({ env: { ...env, AUTH_DEV_LOGIN: '0' }, oauth });
+  async function signIn(id) {
+    identity = id;
+    const s = await h.app.inject({ method: 'GET', url: '/auth/google/start' });
+    const state = new URL(s.headers.location).searchParams.get('state');
+    const cookie = `tandem_oauth=${s.cookies.find((c) => c.name === 'tandem_oauth').value}`;
+    const r = await h.app.inject({ method: 'GET', url: `/auth/google/callback?code=abc&state=${state}`, headers: { cookie } });
+    const sid = r.cookies.find((c) => c.name === 'tandem_sid');
+    return { location: r.headers.location, client: sid ? client(h.app, `tandem_sid=${sid.value}`) : null };
+  }
+  const alex = (await signIn({ sub: 'g-alex', emails: ['alex@example.com'], emailVerified: true })).client;
+  assert.ok(alex);
+  const jordan = (await alex.post('/api/members', { name: 'Jordan', provider: 'google', email: 'jordan@example.com' })).body.member;
+  const riley = (await alex.post('/api/members', { name: 'Riley', provider: 'google', email: 'riley@example.com' })).body.member;
+  await alex.patch(`/api/members/${riley.id}`, { email: 'riley.new@example.com' });
+
+  // Jordan was added in the app, not in env
+  const j = await signIn({ sub: 'g-jordan', emails: ['jordan@example.com'], emailVerified: true });
+  assert.equal(j.location, '/');
+  assert.equal((await j.client.get('/api/me')).body.me.id, jordan.id);
+  assert.equal((await alex.get('/api/members')).body.members.find((m) => m.id === jordan.id).status, 'active');
+
+  // Riley's invite was edited: the old address is refused, the new one works
+  assert.equal((await signIn({ sub: 'g-riley', emails: ['riley@example.com'], emailVerified: true })).location, '/?auth_error=private');
+  assert.equal((await signIn({ sub: 'g-riley', emails: ['riley.new@example.com'], emailVerified: true })).location, '/');
+
+  // Jordan is removed: refused by known subject and by email (with a new subject)
+  await alex.post(`/api/members/${jordan.id}/remove`, {});
+  assert.equal((await j.client.get('/api/me')).status, 401);
+  assert.equal((await signIn({ sub: 'g-jordan', emails: ['jordan@example.com'], emailVerified: true })).location, '/?auth_error=private');
+  assert.equal((await signIn({ sub: 'g-jordan-2', emails: ['jordan@example.com'], emailVerified: true })).location, '/?auth_error=private');
+  await h.close();
+});
+
+test('dev login works for any active member slot and /api/config lists them', async () => {
+  const h = await setup({ env: { ALLOWED_MEMBERS: 'google:alex@example.com,microsoft:sam@example.com,google:jordan@example.com', MEMBER3_NAME: 'Jordan' } });
+  const cfg = await client(h.app).get('/api/config');
+  assert.deepEqual(cfg.body.devMembers, [{ slot: 1, name: 'Alex' }, { slot: 2, name: 'Sam' }, { slot: 3, name: 'Jordan' }]);
+  const j = await login(h.app, 3);
+  const me = (await j.get('/api/me')).body.me;
+  assert.equal(me.name, 'Jordan');
+  assert.equal(me.provider, 'google');
+  assert.equal(me.color, 3);
+  const bad = await h.app.inject({ method: 'GET', url: '/auth/dev?as=4' });
+  assert.equal(bad.statusCode, 400);
+  // a removed member's session is rejected by the pre-handler even if the row were still there
+  const a = await login(h.app, 1);
+  const jordanId = me.id;
+  h.ctx.db.prepare('UPDATE members SET removed_at = ? WHERE id = ?').run('2026-12-07T15:00:00Z', jordanId);
+  assert.equal((await j.get('/api/me')).status, 401);
+  assert.equal((await a.get('/api/me')).status, 200);
   await h.close();
 });

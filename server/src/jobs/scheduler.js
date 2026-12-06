@@ -21,6 +21,7 @@ export function startScheduler(ctx) {
   every('repair', '0 0 3 * * *', () => {
     const created = ctx.tasks.repairSeries();
     ctx.outbox.enqueueAll();
+    ctx.accounts.purgeRemoved();
     ctx.outbox.prune();
     ctx.sessions.prune();
     log.info({ created }, 'nightly repair done');

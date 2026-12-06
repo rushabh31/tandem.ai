@@ -4,8 +4,9 @@ import { z } from 'zod';
 
 export const ParseSchema = z.object({
   title: z.string().describe('The task itself, without the who/when/repeat words'),
-  who: z.enum(['me', 'member', 'either', 'turns']).describe('me = the person typing; member = someone else (set assigneeId); either = whoever gets to it; turns = alternate each time'),
+  who: z.enum(['me', 'member', 'either', 'turns']).describe('me = the person typing; member = someone else (set assigneeId); either = anyone in the household, or anyone of memberIds; turns = take turns in the order of memberIds'),
   assigneeId: z.string().nullable().describe('Member id for who=member or the first turn for who=turns, else null'),
+  memberIds: z.array(z.string()).nullable().describe('Member ids for a group or a rota, in order; null for one person or the whole household'),
   dueDate: z.string().nullable().describe('YYYY-MM-DD in the household time zone, or null'),
   dueTime: z.string().nullable().describe('HH:MM 24-hour, or null'),
   durationMin: z.number().int().nullable(),

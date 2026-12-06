@@ -15,6 +15,7 @@ export function createSessions(ctx) {
     touch: db.prepare('UPDATE sessions SET expires_at = ?, last_seen_at = ? WHERE id_hash = ?'),
     delete: db.prepare('DELETE FROM sessions WHERE id_hash = ?'),
     prune: db.prepare('DELETE FROM sessions WHERE expires_at < ?'),
+    deleteMember: db.prepare('DELETE FROM sessions WHERE member_id = ?'),
   };
 
   const cookieOpts = (expires) => ({ path: '/', httpOnly: true, secure: config.secureCookies, sameSite: 'lax', expires });
@@ -59,5 +60,8 @@ export function createSessions(ctx) {
     },
 
     prune: () => q.prune.run(nowIso(clock)),
+
+    /** A removed member: every session ends now. */
+    destroyForMember: (memberId) => q.deleteMember.run(memberId).changes,
   };
 }

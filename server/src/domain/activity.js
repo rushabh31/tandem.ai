@@ -1,6 +1,6 @@
 // Activity rows -> the ready-to-show text of API.md ("Sam completed this").
 import { fmtShortDate, time12 } from '../lib/time.js';
-import { providerLabel } from './members.js';
+import { audienceLabel, providerLabel } from './members.js';
 
 export function activityText(a, ctx) {
   const d = JSON.parse(a.data_json || '{}');
@@ -14,9 +14,23 @@ export function activityText(a, ctx) {
     case 'renamed': return `${who} renamed this`;
     case 'notes': return `${who} edited the notes`;
     case 'assigned':
-      if (d.who === 'either') return `${who} opened this to either of you${via}`;
+      if (d.reason === 'member_removed') {
+        const left = ctx.members.name(d.removed);
+        if (d.who === 'either') return `Open to anyone since ${left} left the household`;
+        return `Given to ${ctx.members.name(d.to)} since ${left} left the household`;
+      }
+      if (d.who === 'either') {
+        if (Array.isArray(d.among) && d.among.length) return `${who} opened this to ${audienceLabel(d.among.map((id) => ctx.members.name(id)), false)}${via}`;
+        return `${who} opened this to anyone${via}`;
+      }
       if (d.to === a.actor_member_id) return `${who} took this`;
       return `${who} gave this to ${ctx.members.name(d.to)}${via}`;
+    case 'rotation': {
+      const names = (Array.isArray(d.order) ? d.order : []).map((id) => ctx.members.name(id));
+      const order = names.length ? names[0] + names.slice(1).map((n) => `, then ${n}`).join('') : 'nobody';
+      if (d.reason === 'member_removed') return `The turns are now ${order}, since ${ctx.members.name(d.removed)} left the household`;
+      return `${who} set the turns: ${order}${via}`;
+    }
     case 'moved':
       if (a.source === 'google') return `${who} moved this in Google Calendar`;
       if (a.source === 'outlook') return `${who} moved this in Outlook`;

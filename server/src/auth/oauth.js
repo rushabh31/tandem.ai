@@ -36,11 +36,6 @@ export function identityFromClaims(provider, claims) {
 }
 const lc = (s) => String(s).trim().toLowerCase();
 
-/** Allowlist entry (and so member slot) for a provider identity, or null. */
-export function matchAllowlist(allowlist, provider, emails) {
-  return allowlist.find((e) => e.provider === provider && emails.includes(e.email)) || null;
-}
-
 export function createOAuth(config, { fetchImpl = fetch } = {}) {
   const jwks = {};
   const client = (p) => (p === 'google' ? config.google : config.microsoft);

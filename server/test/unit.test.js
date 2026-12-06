@@ -13,6 +13,7 @@ import { backoffMs } from '../src/sync/outbox.js';
 import { parseAllowlist, loadConfig } from '../src/config.js';
 import { localToInstant, instantToLocal, inLocalRange } from '../src/lib/time.js';
 import { openDb } from '../src/db/index.js';
+import { audienceLabel, uniqueInitial } from '../src/domain/members.js';
 import { backupDb } from '../src/jobs/backup.js';
 
 const serverRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -84,7 +85,7 @@ test('migrations apply once and are recorded', async () => {
   const path = join(dir, 't.db');
   const db = await openDb(path);
   const n = db.prepare('SELECT COUNT(*) AS n FROM schema_migrations').get().n;
-  assert.ok(n >= 1);
+  assert.equal(n, 2);
   assert.equal(db.pragma('foreign_keys', { simple: true }), 1);
   assert.equal(db.pragma('journal_mode', { simple: true }), 'wal');
   db.close();
@@ -112,4 +113,34 @@ test('init-secrets creates files 0400 once, never overwrites and never prints va
   const out2 = execFileSync(process.execPath, [join(serverRoot, 'scripts/init-secrets.mjs'), dir], { encoding: 'utf8' });
   assert.match(out2, /Nothing to do/);
   assert.equal(readFileSync(join(dir, 'session_secret'), 'utf8'), before);
+});
+
+test('config: up to twelve members, names from MEMBERn_NAME or the email, demo entries without an allowlist', () => {
+  const twelve = Array.from({ length: 12 }, (_, i) => `google:person${i + 1}@example.com`).join(',');
+  const c = loadConfig({ ALLOWED_MEMBERS: twelve, MEMBER3_NAME: 'Jordan', MEMBER3_INITIAL: 'jo' });
+  assert.equal(c.members.length, 12);
+  assert.deepEqual(c.members[0], { slot: 1, name: 'Alex', initial: null, provider: 'google', email: 'person1@example.com' });
+  assert.equal(c.members[2].name, 'Jordan');
+  assert.equal(c.members[2].initial, 'jo');
+  assert.equal(c.members[3].name, 'Person', 'from the email local part up to the first non-letter');
+  assert.equal(c.membersOverflow, 0);
+  const over = loadConfig({ ALLOWED_MEMBERS: `${twelve},google:extra@example.com` });
+  assert.equal(over.members.length, 12);
+  assert.equal(over.membersOverflow, 1);
+  const demo = loadConfig({});
+  assert.deepEqual(demo.members.map((m) => [m.slot, m.name, m.provider, m.email]), [[1, 'Alex', null, null], [2, 'Sam', null, null]]);
+  assert.equal(loadConfig({ ALLOWED_MEMBERS: 'microsoft:riley.stone@example.com' }).members.length, 1);
+  assert.equal(loadConfig({ ALLOWED_MEMBERS: 'google:a@example.com,google:riley.stone@example.com' }).members[1].name, 'Sam');
+  assert.equal(loadConfig({ ALLOWED_MEMBERS: 'google:a@example.com,google:b@example.com,google:riley.stone@example.com' }).members[2].name, 'Riley');
+});
+
+test('audienceLabel and unique initials', () => {
+  assert.equal(audienceLabel([], true), 'anyone');
+  assert.equal(audienceLabel(['Alex', 'Sam'], false), 'Alex or Sam');
+  assert.equal(audienceLabel(['Alex', 'Sam', 'Jordan'], false), 'Alex, Sam or Jordan');
+  assert.equal(audienceLabel(['Alex', 'Sam', 'Jordan', 'Riley'], false), 'Alex, Sam or 2 others');
+  assert.equal(uniqueInitial('Sara', ['S']), 'Sa');
+  assert.equal(uniqueInitial('Sam Lee', ['S', 'Sa']), 'SL');
+  assert.equal(uniqueInitial('Sam', ['S', 'Sa']), 'S2');
+  assert.equal(uniqueInitial('jordan', []), 'J');
 });

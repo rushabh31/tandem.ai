@@ -5,7 +5,7 @@ import { loadSecrets } from './secrets.js';
 import { loadShared } from './shared.js';
 import { openDb } from './db/index.js';
 import { createBus } from './events.js';
-import { createMembers, seedMembers } from './domain/members.js';
+import { createMembers, syncMembersFromEnv } from './domain/members.js';
 import { createSettings } from './domain/settings.js';
 import { createTaskService } from './domain/tasks.js';
 import { createTargets } from './sync/targets.js';
@@ -50,7 +50,7 @@ export async function createContext(config, overrides = {}) {
   ctx.ai = createAi(ctx, { client: aiClient });
   ctx.notify = createNotify(ctx, { sender: overrides.pushSender });
 
-  seedMembers(db, config, clock);
+  syncMembersFromEnv(db, config, clock, log);
   ctx.outbox.recover();
   return ctx;
 }

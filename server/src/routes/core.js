@@ -1,6 +1,7 @@
 // /api/me, /api/settings, /api/members, /api/digest, /healthz.
 import { z } from 'zod';
 import { parse, zTime } from '../lib/validate.js';
+import { forbidden } from '../errors.js';
 import { todayLocal } from '../lib/time.js';
 
 const SettingsPatch = z.object({
@@ -41,6 +42,8 @@ export default async function coreRoutes(app, { ctx }) {
 
   app.patch('/api/settings', async (req) => {
     const patch = parse(SettingsPatch, req.body);
+    // The assistant switch is household-wide: admins only.
+    if ('aiEnabled' in patch && !ctx.members.isAdmin(req.memberId)) throw forbidden('Only an admin can change this.');
     const settings = ctx.settings.update(req.memberId, patch);
     if ('aiEnabled' in patch) ctx.bus.publish({ type: 'me' }, { exceptMember: req.memberId });
     return { settings };

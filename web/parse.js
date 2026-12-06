@@ -1,7 +1,9 @@
 // Tandem quick add parser. Runs locally on every keystroke, so it must be fast and never throw.
 // parseQuick(text, { today: 'YYYY-MM-DD', members: [{ id, name, initial, isMe }], meId })
-//   -> { title, who: 'member'|'either'|'turns'|null, assigneeId, dueDate, dueTime, repeat: { rrule, label }|null }
+//   -> { title, who: 'member'|'either'|'turns'|null, assigneeId, memberIds, dueDate, dueTime, repeat: { rrule, label }|null }
 // who === null means nobody was named (the app treats that as "me").
+// memberIds: the people named, in the order written, when two or more were named ("Alex or Sam" is a group open
+// to those two; with a turns word it is the order of the rota). Otherwise null.
 // No lookbehind assertions: older iOS Safari cannot parse them and the whole module would fail to load.
 
 import { addDays, addMonths, daysInMonth, dow, parts, ymd, diffDays, ordinal, DOWF } from './dates.js';
@@ -152,7 +154,7 @@ export function parseQuick(text, ctx) {
   const members = (ctx.members || []).filter((m) => m && m.name);
   const meId = ctx.meId || (members.find((m) => m.isMe) || {}).id || null;
   const raw = String(text || '').replace(/[‘’]/g, "'").replace(/\s+/g, ' ');
-  const out = { title: '', who: null, assigneeId: null, dueDate: null, dueTime: null, repeat: null };
+  const out = { title: '', who: null, assigneeId: null, memberIds: null, dueDate: null, dueTime: null, repeat: null };
   if (!raw.trim()) return out;
 
   let s = ' ' + raw + ' ';
@@ -213,29 +215,57 @@ export function parseQuick(text, ctx) {
   // ---------- who ----------
   if (take(/\b(?:take|taking)\s+turns\b|\b(?:alternate|alternating|rotate|rotating)\b|\bturns\b/i)) out.who = 'turns';
 
-  let memberHit = null;
+  // Name tokens: the full name, and the first word of it when no other member's name starts with that word.
+  const tokens = [];
   for (const mem of members) {
-    const names = [mem.name, mem.name.split(/\s+/)[0]].filter((v, i, a) => v && a.indexOf(v) === i);
-    for (const nm of names) {
-      // "for Sam", "to Sam", "@Sam", "Sam" but not "Sam's"
-      const re = new RegExp("(?:\\b(?:for|to)\\s+|@)?\\b" + escRe(nm) + "\\b(?!')", 'i');
-      const r = s.match(re);
-      if (r && (!memberHit || r.index < memberHit.index)) memberHit = { mem, index: r.index, re };
+    const full = mem.name.trim();
+    tokens.push({ t: full.toLowerCase(), mem });
+    const first = full.split(/\s+/)[0];
+    const firstLc = first.toLowerCase();
+    const shared = members.some((o) => o !== mem && o.name.trim().split(/\s+/)[0].toLowerCase() === firstLc);
+    if (first !== full && !shared) tokens.push({ t: firstLc, mem });
+  }
+  tokens.sort((a, b) => b.t.length - a.t.length);
+  let memberHit = null;
+  if (tokens.length) {
+    const NAME = "\\b(?:" + tokens.map((x) => escRe(x.t)).join('|') + ")\\b(?!')";
+    // "for Sam", "@Sam", "Sam" (not "Sam's"), and lists: "between Alex, Sam and Jordan", "Alex or Sam", "Alex & Sam"
+    const re = new RegExp("(?:\\b(?:between|among|for|to)\\s+|@)?" + NAME + "(?:\\s*(?:,|\\band\\b|\\bor\\b|&|\\/)\\s*(?:and\\s+|or\\s+)?" + NAME + ")*", 'i');
+    const r = s.match(re);
+    if (r) {
+      const found = [];
+      const each = new RegExp(NAME, 'gi');
+      let x;
+      while ((x = each.exec(r[0]))) {
+        const tok = tokens.find((k) => k.t === x[0].toLowerCase());
+        if (tok && found.indexOf(tok.mem) < 0) found.push(tok.mem);
+      }
+      if (found.length) memberHit = { list: found, index: r.index, re };
     }
+  }
+  for (const mem of members) {
     if (mem.initial) {
       const ini = escRe(mem.initial);
       // An initial only counts with @, after "for", or as the last word.
       const re = new RegExp('(?:@' + ini + '\\b|\\bfor\\s+' + ini + '\\s*$|\\s' + ini + '\\s*$)', 'i');
       const r = s.match(re);
-      if (r && (!memberHit || r.index < memberHit.index)) memberHit = { mem, index: r.index, re };
+      if (r && (!memberHit || r.index < memberHit.index)) memberHit = { list: [mem], index: r.index, re };
     }
   }
   if (memberHit) {
     take(memberHit.re);
-    if (out.who !== 'turns') out.who = 'member';
-    out.assigneeId = memberHit.mem.id;
+    const list = memberHit.list;
+    if (list.length === 1) {
+      if (out.who !== 'turns') out.who = 'member';
+      out.assigneeId = list[0].id;
+    } else {
+      // Two or more people: a rota with a turns word, otherwise a group open to them.
+      out.memberIds = list.map((x) => x.id);
+      if (out.who === 'turns') out.assigneeId = list[0].id;
+      else out.who = 'either';
+    }
   }
-  if (!out.who && take(/\b(?:either\s+of\s+us|either|anyone|anybody|any\s+of\s+us|whoever|both\s+of\s+us|we|us)\b(?!')/i)) out.who = 'either';
+  if (!out.who && take(/\b(?:either\s+of\s+us|either|anyone|anybody|any\s+of\s+us|whoever|both\s+of\s+us|all\s+of\s+us|someone|somebody|everyone|everybody|we|us)\b(?!')/i)) out.who = 'either';
   if (!out.who && take(/\b(?:me|myself|i'll|i\s+will|i)\b(?!'[a-z])/i)) {
     out.who = 'member';
     out.assigneeId = meId;
@@ -336,9 +366,9 @@ export function parseQuick(text, ctx) {
 
   // ---------- title ----------
   let t = s.replace(/\s+/g, ' ').trim();
-  const LEAD = /^(?:(?:on|at|by|for|to|and|every|each|due|from)\s+|[,;:\-]+\s*)+/i;
+  const LEAD = /^(?:(?:on|at|by|for|to|and|or|with|between|among|every|each|due|from)\s+|[,;:\-]+\s*)+/i;
   const FILLER = /^(?:remind\s+(?:me\s+)?to|reminder\s+to|remember\s+to|don't\s+forget\s+to|dont\s+forget\s+to|need\s+to|needs\s+to|have\s+to|has\s+to|should|must|gotta|got\s+to|please|pls|todo:?|to\s*do:)\s+/i;
-  const TRAIL = /(?:[\s,;:\-]+(?:on|at|by|for|to|and|every|each|in|from|starting|due|this|next|around|the))+$/i;
+  const TRAIL = /(?:[\s,;:\-]+(?:on|at|by|for|to|and|or|with|between|among|every|each|in|from|starting|due|this|next|around|the))+$/i;
   for (let i = 0; i < 4; i++) {
     const before = t;
     t = t.replace(LEAD, '').replace(FILLER, '').replace(TRAIL, '').replace(/[\s,;:\-]+$/, '').trim();

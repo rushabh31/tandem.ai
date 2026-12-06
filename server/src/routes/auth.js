@@ -1,7 +1,6 @@
 // Sign-in: Google / Microsoft OAuth (one consent signs in and connects the calendar), dev login, logout, /api/config.
 import { z } from 'zod';
 import { pkceChallenge, randomToken, sign, unsign } from '../lib/crypto.js';
-import { matchAllowlist } from '../auth/oauth.js';
 import { parse } from '../lib/validate.js';
 
 const STATE_COOKIE = 'tandem_oauth';
@@ -10,11 +9,15 @@ const STATE_TTL_MS = 10 * 60 * 1000;
 export default async function authRoutes(app, { ctx }) {
   const { config } = ctx;
 
-  app.get('/api/config', async () => ({
-    providers: { google: ctx.oauth.configured('google'), microsoft: ctx.oauth.configured('microsoft') },
-    devLogin: config.devLogin,
-    appName: 'Tandem',
-  }));
+  app.get('/api/config', async () => {
+    const out = {
+      providers: { google: ctx.oauth.configured('google'), microsoft: ctx.oauth.configured('microsoft') },
+      devLogin: config.devLogin,
+      appName: 'Tandem',
+    };
+    if (config.devLogin) out.devMembers = ctx.members.list().map((m) => ({ slot: m.slot, name: m.display_name }));
+    return out;
+  });
 
   app.get('/auth/:provider/start', async (req, reply) => {
     const { provider } = req.params;
@@ -59,19 +62,17 @@ export default async function authRoutes(app, { ctx }) {
     if (!identity.sub) return fail('no subject');
 
     // Later logins match on the provider subject, so an email alias change cannot lock anyone out or let anyone in.
+    // Who may sign in is decided by the members table: active members only, with the provider they were added with.
     const existing = ctx.accounts.bySub(provider, identity.sub);
     let memberId;
     if (existing) {
       const member = ctx.members.get(existing.member_id);
-      const entry = member && ctx.members.allowEntry(member.slot);
-      if (!entry || entry.provider !== provider) return fail('account no longer allowlisted', 'private');
+      if (!member || member.provider !== provider) return fail('not an active member for this provider', 'private');
       memberId = member.id;
     } else {
       if (!identity.emailVerified) return fail('email not verified', 'private');
-      const entry = matchAllowlist(config.allowlist, provider, identity.emails);
-      if (!entry) return fail('not on the allowlist', 'private');
-      const member = ctx.members.bySlot(entry.slot);
-      if (!member) return fail('no member for slot', 'private');
+      const member = ctx.members.byIdentity(provider, identity.emails);
+      if (!member) return fail('not a member', 'private');
       const other = ctx.db.prepare('SELECT 1 FROM accounts WHERE member_id = ? AND provider = ? AND provider_sub != ?').get(member.id, provider, identity.sub);
       if (other) return fail('member already bound to another account', 'private');
       memberId = member.id;
@@ -90,8 +91,9 @@ export default async function authRoutes(app, { ctx }) {
 
   if (config.devLogin) {
     app.get('/auth/dev', async (req, reply) => {
-      const { as } = parse(z.object({ as: z.coerce.number().int().min(1).max(config.members.length) }), req.query);
+      const { as } = parse(z.object({ as: z.coerce.number().int().min(1).max(10000) }), req.query);
       const member = ctx.members.bySlot(as);
+      if (!member) return reply.code(400).send({ error: { code: 'validation', message: 'No active member in that slot' } });
       if (config.calendarProvider === 'fake') ctx.accounts.ensureDevAccount(member);
       ctx.sessions.create(reply, member.id, req.headers['user-agent']);
       return reply.redirect('/');

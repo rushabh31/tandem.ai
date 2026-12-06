@@ -13,7 +13,12 @@ export function createAccounts(ctx) {
     bySub: db.prepare('SELECT * FROM accounts WHERE provider = ? AND provider_sub = ?'),
     forMember: db.prepare("SELECT * FROM accounts WHERE member_id = ? AND status != 'disconnected' ORDER BY updated_at DESC LIMIT 1"),
     forMemberProvider: db.prepare('SELECT * FROM accounts WHERE member_id = ? AND provider = ?'),
-    active: db.prepare("SELECT * FROM accounts WHERE status = 'ok'"),
+    // Accounts of removed members never feed changes back into household tasks.
+    active: db.prepare("SELECT a.* FROM accounts a JOIN members m ON m.id = a.member_id WHERE a.status = 'ok' AND m.removed_at IS NULL"),
+    ofMember: db.prepare('SELECT * FROM accounts WHERE member_id = ?'),
+    removable: db.prepare(`SELECT a.id FROM accounts a JOIN members m ON m.id = a.member_id WHERE m.removed_at IS NOT NULL
+      AND (m.removed_at < ? OR NOT EXISTS (SELECT 1 FROM calendar_links l WHERE l.account_id = a.id))`),
+    deleteAccount: db.prepare('DELETE FROM accounts WHERE id = ?'),
     insert: db.prepare(`INSERT INTO accounts (id, member_id, provider, provider_sub, email, status, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, 'ok', ?, ?)`),
     reconnect: db.prepare("UPDATE accounts SET status = 'ok', email = ?, reauth_since = NULL, last_error = NULL, sync_cursor = NULL, updated_at = ? WHERE id = ?"),
@@ -36,6 +41,18 @@ export function createAccounts(ctx) {
     bySub: (provider, sub) => q.bySub.get(provider, sub),
     forMember: (memberId) => q.forMember.get(memberId),
     active: () => q.active.all(),
+    ofMember: (memberId) => q.ofMember.all(memberId),
+
+    /**
+     * Accounts of removed members go once their events are gone (no links left), or 24 hours after the removal,
+     * whichever is first. Deleting the account cascades its tokens, links and jobs.
+     */
+    purgeRemoved() {
+      const cutoff = new Date(clock.now().getTime() - 24 * 3600e3).toISOString();
+      let n = 0;
+      db.transaction(() => { for (const r of q.removable.all(cutoff)) n += q.deleteAccount.run(r.id).changes; })();
+      return n;
+    },
 
     /** Store tokens from a code exchange or refresh. Providers may rotate the refresh token: always keep the newest. */
     storeTokens(accountId, t) {
@@ -73,8 +90,7 @@ export function createAccounts(ctx) {
     /** Dev mode with the fake provider: give each member a calendar so sync can be seen working. */
     ensureDevAccount(member) {
       if (q.forMember.get(member.id)) return;
-      const entry = ctx.members.allowEntry(member.slot);
-      const provider = entry?.provider || (member.slot % 2 === 1 ? 'google' : 'microsoft');
+      const provider = member.provider || (member.slot % 2 === 1 ? 'google' : 'microsoft');
       const ts = nowIso(clock);
       const id = newId('acct');
       q.insert.run(id, member.id, provider, `dev-${member.slot}`, null, ts, ts);

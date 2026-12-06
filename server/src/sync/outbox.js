@@ -92,6 +92,7 @@ export function createOutbox(ctx) {
       tz: config.tz,
       publicUrl: config.publicUrl,
       reminderMinutes: ctx.settings.household().reminderMinutes,
+      audienceLabel: ctx.tasks.audienceLabelFor(task),
     });
     const hash = hashEvent(ev);
     if (link && link.status === 'linked' && link.event_id && link.last_pushed_hash === hash) return false;

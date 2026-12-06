@@ -31,6 +31,7 @@ export function createInbound(ctx) {
   function applyChange(acct, ch) {
     const link = q.linkByEvent.get(acct.id, ch.eventId);
     if (!link || link.status === 'detached') return false; // not ours, or already let go
+    if (!ctx.members.get(acct.member_id)) return false; // a removed member's calendar no longer moves household tasks
     if (ch.deleted) { detach(link, acct); return true; }
     if (ch.etag && ch.etag === link.etag) return false; // our own write echoing back
     if (q.jobPending.get(link.task_id, acct.id)) return false; // the app's pending change wins
@@ -41,9 +42,11 @@ export function createInbound(ctx) {
     const row = ctx.tasks.applyCalendarMove(link.task_id, toTaskTime(ch), acct);
     if (!row) { q.setEtag.run(ch.etag, nowIso(clock), link.id); return false; }
     // The event already shows the new time: record it so no outbound write follows for this account.
-    const ev = buildEvent(row, ctx.tasks.subtasksOf(row.id), { tz: config.tz, publicUrl: config.publicUrl, reminderMinutes: ctx.settings.household().reminderMinutes });
+    const ev = buildEvent(row, ctx.tasks.subtasksOf(row.id), {
+      tz: config.tz, publicUrl: config.publicUrl, reminderMinutes: ctx.settings.household().reminderMinutes, audienceLabel: ctx.tasks.audienceLabelFor(row),
+    });
     q.moved.run(ch.etag, ev.start, ev.end, hashEvent(ev), nowIso(clock), link.id);
-    ctx.outbox.enqueueForTask(row.id); // other calendars (an "either" task) follow; this one is a no-op by hash
+    ctx.outbox.enqueueForTask(row.id); // other calendars (an "anyone" task) follow; this one is a no-op by hash
     return true;
   }
 

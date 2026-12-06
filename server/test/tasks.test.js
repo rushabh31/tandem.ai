@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { setupPair } from './helpers.js';
+import { setupPair, setupHousehold } from './helpers.js';
 
 test('create, read, list, patch, delete a task', async () => {
   const h = await setupPair();
@@ -208,5 +208,104 @@ test('every write publishes a tasks event', async () => {
   h.events.length = 0;
   await h.a.post('/api/tasks', { title: 'Anything' });
   assert.ok(h.events.some((e) => e.event.type === 'tasks'));
+  await h.close();
+});
+
+test('four members: an anyone task can be narrowed to a group; everyone or nobody means the whole household', async () => {
+  const h = await setupHousehold(4);
+  const [alex] = h.clients;
+  const [mA, mS, mJ, mR] = h.members;
+  const group = (await alex.post('/api/tasks', { title: 'Call plumber', who: 'either', memberIds: [mS.id, mJ.id] })).body.task;
+  assert.equal(group.who, 'either');
+  assert.equal(group.assigneeId, null);
+  assert.deepEqual(group.memberIds, [mS.id, mJ.id]);
+  const all = (await alex.post('/api/tasks', { title: 'Water plants', who: 'either', memberIds: [mA.id, mS.id, mJ.id, mR.id] })).body.task;
+  assert.equal(all.memberIds, null);
+  const none = (await alex.post('/api/tasks', { title: 'Sweep', who: 'either', memberIds: null })).body.task;
+  assert.equal(none.memberIds, null);
+  const one = (await alex.post('/api/tasks', { title: 'Mail', who: 'either', memberIds: [mR.id] })).body.task;
+  assert.equal(one.who, 'member');
+  assert.equal(one.assigneeId, mR.id);
+  assert.equal(one.memberIds, null);
+
+  // validation: unknown ids and duplicates
+  assert.equal((await alex.post('/api/tasks', { title: 'x', who: 'either', memberIds: ['m_nobody0000'] })).status, 400);
+  assert.equal((await alex.post('/api/tasks', { title: 'x', who: 'either', memberIds: [mS.id, mS.id] })).status, 400);
+
+  // update keeps the group when the mode stays; changing the group logs who it is open to
+  const kept = await alex.patch(`/api/tasks/${group.id}`, { rev: group.rev, who: 'either' });
+  assert.deepEqual(kept.body.task.memberIds, [mS.id, mJ.id]);
+  const changed = await alex.patch(`/api/tasks/${group.id}`, { rev: kept.body.task.rev, memberIds: [mA.id, mS.id, mJ.id] });
+  assert.deepEqual(changed.body.task.memberIds, [mA.id, mS.id, mJ.id]);
+  const act = (await alex.get(`/api/tasks/${group.id}`)).body.activity;
+  assert.equal(act[0].text, 'Alex opened this to Alex, Sam or Jordan');
+  // memberIds without who on a one-person task is refused
+  assert.equal((await alex.patch(`/api/tasks/${one.id}`, { rev: one.rev, memberIds: [mA.id, mS.id] })).status, 400);
+  await h.close();
+});
+
+test('turns go round the chosen order; the order is on every instance', async () => {
+  const h = await setupHousehold(3);
+  const [alex] = h.clients;
+  const [mA, mS, mJ] = h.members;
+  const t = (await alex.post('/api/tasks', { title: 'Dishes', who: 'turns', memberIds: [mJ.id, mA.id, mS.id], dueDate: '2026-12-07', repeat: { rrule: 'FREQ=DAILY' } })).body.task;
+  assert.equal(t.assigneeId, mA.id, 'the actor, who is in the rota');
+  assert.deepEqual(t.memberIds, [mJ.id, mA.id, mS.id]);
+  const seen = [];
+  let cur = (await alex.patch(`/api/tasks/${t.id}`, { rev: t.rev, assigneeId: mJ.id })).body.task;
+  for (let i = 0; i < 4; i++) {
+    seen.push(cur.assigneeId);
+    assert.deepEqual(cur.memberIds, [mJ.id, mA.id, mS.id]);
+    cur = (await alex.post(`/api/tasks/${cur.id}/complete`)).body.next;
+  }
+  assert.deepEqual(seen, [mJ.id, mA.id, mS.id, mJ.id]);
+  const act = (await alex.get(`/api/tasks/${t.id}`)).body.activity;
+  assert.ok(act.some((a) => a.text === 'Alex set the turns: Jordan, then Alex, then Sam'));
+  await h.close();
+});
+
+test('turns default to everyone; fewer than two people or a turn outside the rota is refused', async () => {
+  const h = await setupHousehold(3);
+  const [alex] = h.clients;
+  const [mA, mS, mJ] = h.members;
+  const t = (await alex.post('/api/tasks', { title: 'Laundry', who: 'turns', dueDate: '2026-12-09' })).body.task;
+  assert.deepEqual(t.memberIds, [mA.id, mS.id, mJ.id]);
+  const one = await alex.post('/api/tasks', { title: 'x', who: 'turns', memberIds: [mS.id] });
+  assert.equal(one.status, 400);
+  assert.match(one.body.error.message, /at least two people/);
+  assert.equal((await alex.post('/api/tasks', { title: 'x', who: 'turns', memberIds: [mS.id, mJ.id], assigneeId: mA.id })).status, 400);
+  await h.close();
+
+  const solo = await setupHousehold(1);
+  assert.equal((await solo.clients[0].post('/api/tasks', { title: 'x', who: 'turns' })).status, 400);
+  await solo.close();
+});
+
+test('a rota created before a third member joins stays between the first two', async () => {
+  const h = await setupHousehold(2);
+  const [alex] = h.clients;
+  const [mA, mS] = h.members;
+  const t = (await alex.post('/api/tasks', { title: 'Cook', who: 'turns', dueDate: '2026-12-07', repeat: { rrule: 'FREQ=DAILY' } })).body.task;
+  const jordan = (await alex.post('/api/members', { name: 'Jordan', provider: 'google', email: 'jordan@example.com' })).body.member;
+  const n1 = (await alex.post(`/api/tasks/${t.id}/complete`)).body.next;
+  const n2 = (await alex.post(`/api/tasks/${n1.id}/complete`)).body.next;
+  assert.deepEqual([n1.assigneeId, n2.assigneeId], [mS.id, mA.id]);
+  assert.deepEqual(n2.memberIds, [mA.id, mS.id]);
+  assert.ok(!n2.memberIds.includes(jordan.id));
+  await h.close();
+});
+
+test('a repeating group task keeps its group; claim works for someone outside the group', async () => {
+  const h = await setupHousehold(3);
+  const [alex, , jordan] = h.clients;
+  const [mA, mS, mJ] = h.members;
+  const t = (await alex.post('/api/tasks', { title: 'Mow lawn', who: 'either', memberIds: [mA.id, mS.id], dueDate: '2026-12-07', repeat: { rrule: 'FREQ=WEEKLY;BYDAY=MO' } })).body.task;
+  const next = (await alex.post(`/api/tasks/${t.id}/complete`)).body.next;
+  assert.equal(next.who, 'either');
+  assert.deepEqual(next.memberIds, [mA.id, mS.id]);
+  const c = await jordan.post(`/api/tasks/${next.id}/claim`);
+  assert.equal(c.body.task.who, 'member');
+  assert.equal(c.body.task.assigneeId, mJ.id);
+  assert.equal(c.body.task.memberIds, null);
   await h.close();
 });

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { setupPair, fakeAiClient } from './helpers.js';
+import { setupPair, setupHousehold, fakeAiClient } from './helpers.js';
 
 const feature = (params) => /Feature: (.*)\./.exec(params.system[0].text)[1];
 
@@ -163,4 +163,110 @@ test('the household AI switch and the monthly budget turn AI off', async () => {
   assert.equal((await h2.b.get('/api/me')).body.ai, false);
   assert.equal((await h2.b.post('/api/ai/ask', { prompt: 'hi' })).status, 503);
   await h2.close();
+});
+
+test('local parse returns memberIds for rotas and groups', async () => {
+  const h = await setupHousehold(3);
+  const [mA, mS, mJ] = h.members;
+  const rota = await h.clients[0].post('/api/ai/parse', { text: 'bins every thu take turns between Alex, Sam and Jordan' });
+  assert.equal(rota.body.source, 'local');
+  assert.equal(rota.body.parsed.who, 'turns');
+  assert.deepEqual(rota.body.parsed.memberIds, [mA.id, mS.id, mJ.id]);
+  assert.equal(rota.body.parsed.assigneeId, mA.id);
+  const group = await h.clients[1].post('/api/ai/parse', { text: 'call plumber Alex or Sam' });
+  assert.equal(group.body.parsed.who, 'either');
+  assert.deepEqual(group.body.parsed.memberIds, [mA.id, mS.id]);
+  assert.equal(group.body.parsed.assigneeId, null);
+  assert.equal(group.body.parsed.title, 'Call plumber');
+  await h.close();
+});
+
+test('AI parse: unknown ids in memberIds are dropped and the result is normalised', async () => {
+  let h;
+  const ai = fakeAiClient((params, n) => {
+    const [, mS, mJ] = h.members;
+    if (n === 1) return { title: 'Call plumber', who: 'either', assigneeId: null, memberIds: [mS.id, 'm_invented'], dueDate: null, dueTime: null, durationMin: null, repeat: null, confidence: 0.9, clarify: null };
+    return { title: 'Dishes', who: 'turns', assigneeId: 'm_invented', memberIds: [mJ.id, mS.id, 'm_x'], dueDate: null, dueTime: null, durationMin: null, repeat: { rrule: 'FREQ=DAILY', mode: 'schedule' }, confidence: 0.9, clarify: null };
+  });
+  h = await setupHousehold(3, { ai });
+  const [, mS, mJ] = h.members;
+  const one = (await h.clients[0].post('/api/ai/parse', { text: 'sam or nobody call plumber' })).body.parsed;
+  assert.equal(one.who, 'member');
+  assert.equal(one.assigneeId, mS.id);
+  assert.equal(one.memberIds, null);
+  const rota = (await h.clients[0].post('/api/ai/parse', { text: 'jordan and sam alternate dishes daily' })).body.parsed;
+  assert.equal(rota.who, 'turns');
+  assert.deepEqual(rota.memberIds, [mJ.id, mS.id]);
+  assert.equal(rota.assigneeId, mJ.id);
+  assert.match(ai.calls[0].params.system[0].text, /the people who share a home/);
+  await h.close();
+});
+
+test('balance with three members: a move to someone with more open tasks than the assignee is dropped', async () => {
+  let h;
+  const ai = fakeAiClient(() => {
+    const [mA, mS, mJ] = h.members;
+    const mine = h.ctx.tasks.list('open').filter((t) => t.assignee_id === mA.id);
+    return {
+      summary: 'Uneven.',
+      moves: [
+        { taskId: mine[0].id, to: mJ.id, reason: 'Jordan has little on' },
+        { taskId: mine[1].id, to: mS.id, reason: 'Sam already has more than Alex' },
+      ],
+    };
+  });
+  h = await setupHousehold(3, { ai });
+  const [alex] = h.clients;
+  const [, mS] = h.members;
+  for (const title of ['A1', 'A2']) await alex.post('/api/tasks', { title, dueDate: '2026-12-09' });
+  for (const title of ['S1', 'S2', 'S3']) await alex.post('/api/tasks', { title, who: 'member', assigneeId: mS.id, dueDate: '2026-12-09' });
+  const prop = (await alex.post('/api/ai/balance')).body.proposal;
+  assert.equal(prop.items.length, 1);
+  assert.equal(prop.items[0].toName, 'Jordan');
+  assert.match(ai.calls[0].params.messages[0].content, /people with the most open tasks to the people with the fewest/);
+  await h.close();
+});
+
+test('plan: a placement into a slot where the person is not free is dropped; a group task goes to a free group member', async () => {
+  let h;
+  const ai = fakeAiClient((params) => {
+    const data = JSON.parse(/<data>\n([\s\S]*)\n<\/data>/.exec(params.messages[0].content)[1]);
+    const [mA, mS, mJ] = h.members;
+    const byTitle = Object.fromEntries(data.tasks.map((t) => [t.title, t.id]));
+    const jordanOnly = data.slots.find((s) => s.freeMembers.length === 1 && s.freeMembers[0] === mJ.id);
+    const samOnly = data.slots.find((s) => s.freeMembers.length === 1 && s.freeMembers[0] === mS.id);
+    return {
+      summary: 'Placed.',
+      placements: [
+        { taskId: byTitle['Alex job'], slotId: jordanOnly.id, assigneeId: mA.id, reason: 'Alex is not free here' },
+        { taskId: byTitle['Group job'], slotId: samOnly.id, assigneeId: mJ.id, reason: 'model picked Jordan, who is not free' },
+      ],
+    };
+  });
+  h = await setupHousehold(3, { ai });
+  const [alex] = h.clients;
+  const [mA, mS, mJ] = h.members;
+  const { accountOf } = await import('./helpers.js');
+  // Alex and Jordan busy all of Tuesday afternoon, so Sam-only slots exist; Alex and Sam busy Wednesday so Jordan-only slots exist.
+  h.fake.setBusy(accountOf(h.ctx, mA.id).id, [{ start: '2026-12-08T17:00:00Z', end: '2026-12-10T02:00:00Z' }]);
+  h.fake.setBusy(accountOf(h.ctx, mJ.id).id, [{ start: '2026-12-08T17:00:00Z', end: '2026-12-08T23:00:00Z' }]);
+  h.fake.setBusy(accountOf(h.ctx, mS.id).id, [{ start: '2026-12-09T12:00:00Z', end: '2026-12-10T02:00:00Z' }]);
+  await alex.post('/api/tasks', { title: 'Alex job' });
+  await alex.post('/api/tasks', { title: 'Group job', who: 'either', memberIds: [mS.id, mJ.id] });
+  const prop = (await alex.post('/api/ai/plan', { from: '2026-12-07', days: 7 })).body.proposal;
+  assert.equal(prop.items.length, 1);
+  assert.equal(prop.items[0].title, 'Group job');
+  assert.equal(prop.items[0].assigneeId, mS.id);
+  await h.close();
+});
+
+test('digest for a member outside a group does not count that group task', async () => {
+  const h = await setupHousehold(3);
+  const [alex, , jordan] = h.clients;
+  const [mA, mS] = h.members;
+  await alex.post('/api/tasks', { title: 'Group job', who: 'either', memberIds: [mA.id, mS.id], dueDate: '2026-12-07' });
+  await alex.post('/api/tasks', { title: 'House job', who: 'either', dueDate: '2026-12-07' });
+  assert.equal((await jordan.get('/api/digest')).body.headline, '1 thing today');
+  assert.equal((await alex.get('/api/digest')).body.headline, '2 things today');
+  await h.close();
 });

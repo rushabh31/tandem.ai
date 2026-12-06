@@ -7,6 +7,8 @@ const today = '2026-12-06';
 const members = [
   { id: 'm_a', name: 'Alex', initial: 'A', slot: 1, isMe: true },
   { id: 'm_s', name: 'Sam', initial: 'S', slot: 2, isMe: false },
+  { id: 'm_j', name: 'Jordan', initial: 'J', slot: 3, isMe: false },
+  { id: 'm_r', name: 'Riley', initial: 'R', slot: 4, isMe: false },
 ];
 const ctx = { today, members, meId: 'm_a' };
 
@@ -44,17 +46,42 @@ const cases = [
   ['smoke detector batteries every year', { rrule: 'FREQ=YEARLY', label: 'Every year', dueDate: '2026-12-06' }],
   ['weekly grocery order on thursday 18:30', { title: 'Grocery order', dueDate: '2026-12-10', dueTime: '18:30', rrule: 'FREQ=WEEKLY;BYDAY=TH' }],
   ['order sweets for 14 people friday at noon', { title: 'Order sweets for 14 people', dueDate: '2026-12-11', dueTime: '12:00' }],
+  // any number of members: groups and rotas
+  ['bins out every thursday take turns between alex, sam and jordan', { title: 'Bins out', who: 'turns', memberIds: ['m_a', 'm_s', 'm_j'], assigneeId: 'm_a', rrule: 'FREQ=WEEKLY;BYDAY=TH' }],
+  ['sam and jordan alternate dishes daily', { title: 'Dishes', who: 'turns', memberIds: ['m_s', 'm_j'], assigneeId: 'm_s', rrule: 'FREQ=DAILY' }],
+  ['call plumber alex or sam tomorrow', { title: 'Call plumber', who: 'either', memberIds: ['m_a', 'm_s'], assigneeId: null, dueDate: '2026-12-07' }],
+  ['water plants every sunday anyone', { title: 'Water plants', who: 'either', memberIds: null, rrule: 'FREQ=WEEKLY;BYDAY=SU' }],
+  ['water plants every sunday everyone', { title: 'Water plants', who: 'either', memberIds: null, rrule: 'FREQ=WEEKLY;BYDAY=SU' }],
+  ['laundry every sunday take turns jordan', { title: 'Laundry', who: 'turns', memberIds: null, assigneeId: 'm_j' }],
+  ['laundry every sunday take turns', { who: 'turns', memberIds: null, assigneeId: null }],
+  ['someone should fix the gate', { title: 'Fix the gate', who: 'either', memberIds: null }],
+  ['pick up riley & jordan\'s gifts', { who: 'member', assigneeId: 'm_r', memberIds: null }],
+  // known limit: a name used as an object still assigns, as "Sam" always has
+  ['pay jordan back friday', { title: 'Pay back', who: 'member', assigneeId: 'm_j', dueDate: '2026-12-11' }],
+];
+
+// Two members whose names share a first word are only matched by full name.
+const twins = [
+  { id: 'm_1', name: 'Sam Lee', initial: 'SL', isMe: true },
+  { id: 'm_2', name: 'Sam Park', initial: 'SP', isMe: false },
+  { id: 'm_3', name: 'Riley Stone', initial: 'R', isMe: false },
+];
+const twinCases = [
+  ['vacuum for sam park', { title: 'Vacuum', who: 'member', assigneeId: 'm_2' }],
+  ['vacuum sam saturday', { title: 'Vacuum sam', who: null, assigneeId: null }],
+  ['vacuum riley saturday', { title: 'Vacuum', who: 'member', assigneeId: 'm_3' }],
 ];
 
 let pass = 0;
 let fail = 0;
 const pad = (s, n) => (s + ' '.repeat(n)).slice(0, n);
-for (const [phrase, exp] of cases) {
-  const r = parseQuick(phrase, ctx);
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+for (const [phrase, exp, c] of [...cases, ...twinCases.map(([p, e]) => [p, e, { today, members: twins, meId: 'm_1' }])]) {
+  const r = parseQuick(phrase, c || ctx);
   const got = { ...r, rrule: r.repeat ? r.repeat.rrule : null, label: r.repeat ? r.repeat.label : null };
-  const bad = Object.keys(exp).filter((k) => got[k] !== exp[k]);
+  const bad = Object.keys(exp).filter((k) => !same(got[k], exp[k]));
   const when = r.dueDate ? relDay(r.dueDate, today) + (r.dueTime ? ', ' + time12(r.dueTime) : '') : 'no date';
-  const who = r.who === 'member' ? members.find((m) => m.id === r.assigneeId).name : r.who || '(me)';
+  const who = r.who === 'member' ? [...members, ...twins].find((m) => m.id === r.assigneeId).name : r.who || '(me)';
   console.log((bad.length ? 'FAIL ' : 'ok   ') + pad(JSON.stringify(phrase), 52) + ' -> ' + pad(JSON.stringify(r.title), 30) + pad(who, 9) + pad(when, 22) + (r.repeat ? r.repeat.label + ' [' + r.repeat.rrule + ']' : ''));
   if (bad.length) {
     fail++;

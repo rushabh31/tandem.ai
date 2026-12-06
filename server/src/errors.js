@@ -10,6 +10,7 @@ export class HttpError extends Error {
 export const badRequest = (message, code = 'validation') => new HttpError(400, code, message);
 export const notFound = (what = 'not_found') => new HttpError(404, 'not_found', what);
 export const conflict = (task) => new HttpError(409, 'conflict', 'This task changed since you loaded it.', { task });
+export const forbidden = (message = 'Only an admin can do that.') => new HttpError(403, 'forbidden', message);
 export const aiOff = () => new HttpError(503, 'ai_off', 'The assistant is off.');
 
 export function errorBody(code, message, extra) {

@@ -5,6 +5,7 @@ import { badRequest, conflict, notFound } from '../errors.js';
 import { addDays, nowIso, todayLocal } from '../lib/time.js';
 import { defaultWeeklyRule, nextDueDate, normalizeRRule } from '../lib/recurrence.js';
 import { activityText } from './activity.js';
+import { audienceLabel } from './members.js';
 
 const RESTORE_WINDOW_MS = 24 * 3600 * 1000;
 
@@ -14,10 +15,11 @@ export function createTaskService(ctx) {
     get: db.prepare('SELECT * FROM tasks WHERE id = ?'),
     listOpen: db.prepare("SELECT * FROM tasks WHERE status = 'open' AND deleted_at IS NULL"),
     listDone: db.prepare("SELECT * FROM tasks WHERE status = 'done' AND deleted_at IS NULL AND completed_at >= ?"),
-    insert: db.prepare(`INSERT INTO tasks (id, series_id, title, notes, who, assignee_id, due_date, due_time, duration_min, calendar_on,
-      status, created_by, created_at, updated_at, rev) VALUES (@id, @series_id, @title, @notes, @who, @assignee_id, @due_date, @due_time,
-      @duration_min, @calendar_on, 'open', @created_by, @created_at, @updated_at, 1)`),
+    insert: db.prepare(`INSERT INTO tasks (id, series_id, title, notes, who, assignee_id, pool_json, due_date, due_time, duration_min,
+      calendar_on, status, created_by, created_at, updated_at, rev) VALUES (@id, @series_id, @title, @notes, @who, @assignee_id,
+      @pool_json, @due_date, @due_time, @duration_min, @calendar_on, 'open', @created_by, @created_at, @updated_at, 1)`),
     save: db.prepare(`UPDATE tasks SET series_id = @series_id, title = @title, notes = @notes, who = @who, assignee_id = @assignee_id,
+      pool_json = @pool_json,
       due_date = @due_date, due_time = @due_time, duration_min = @duration_min, calendar_on = @calendar_on, status = @status,
       completed_at = @completed_at, completed_by = @completed_by, next_task_id = @next_task_id, deleted_at = @deleted_at,
       rev = rev + 1, updated_at = @updated_at WHERE id = @id`),
@@ -34,6 +36,8 @@ export function createTaskService(ctx) {
     setSeriesActive: db.prepare('UPDATE series SET active = ?, updated_at = ? WHERE id = ?'),
     activity: db.prepare('SELECT * FROM activity WHERE task_id = ? ORDER BY created_at DESC, id DESC LIMIT 50'),
     insertActivity: db.prepare('INSERT INTO activity (id, task_id, actor_member_id, source, kind, data_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'),
+    openOf: db.prepare("SELECT * FROM tasks WHERE status = 'open' AND deleted_at IS NULL ORDER BY created_at, id"),
+    rotations: db.prepare("SELECT * FROM series WHERE active = 1 AND rotation = 'alternate'"),
     deleteDetachedLinks: db.prepare("DELETE FROM calendar_links WHERE task_id = ? AND status IN ('detached', 'error')"),
   };
 
@@ -52,19 +56,63 @@ export function createTaskService(ctx) {
     q.save.run({ ...row, updated_at: now() });
     return q.get.get(row.id);
   }
-  function rotationMembers() {
-    return ctx.members.list().map((m) => m.id);
-  }
-  function createSeries(rrule, mode, who) {
+  const activeIds = () => ctx.members.list().map((m) => m.id);
+  const parseIds = (json) => { try { const v = JSON.parse(json || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } };
+  const activeOnly = (ids) => ids.filter((id) => ctx.members.get(id));
+  const sameList = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+
+  /** rotationList is the ordered rota for a 'turns' series, [] for anything else. */
+  function createSeries(rrule, mode, rotationList) {
     const id = newId('r');
-    q.insertSeries.run(id, rrule, mode, who === 'turns' ? 'alternate' : 'none', JSON.stringify(rotationMembers()), now(), now());
+    q.insertSeries.run(id, rrule, mode, rotationList.length ? 'alternate' : 'none', JSON.stringify(rotationList), now(), now());
     return id;
   }
+  function rotationOf(series) {
+    const list = activeOnly(parseIds(series?.rotation_members_json));
+    return list.length ? list : activeIds();
+  }
   function nextInRotation(series, current) {
-    const list = JSON.parse(series.rotation_members_json || '[]').filter((id) => ctx.members.get(id));
-    const all = list.length ? list : rotationMembers();
+    const all = rotationOf(series);
     const i = all.indexOf(current);
     return all[(i + 1) % all.length];
+  }
+
+  /** memberIds from a request: every id an active member, no duplicates. undefined/null pass through as null. */
+  function checkIds(ids) {
+    if (ids == null) return null;
+    if (new Set(ids).size !== ids.length) throw badRequest('memberIds lists someone twice');
+    for (const id of ids) requireMember(id);
+    return ids;
+  }
+  /** "Anyone" narrowed to a group. Returns { who, assignee, pool } after normalising (see DESIGN 3.3). */
+  function anyoneOf(ids) {
+    if (!ids || !ids.length || ids.length >= activeIds().length) return { who: 'either', assignee: null, pool: [] };
+    if (ids.length === 1) return { who: 'member', assignee: ids[0], pool: [] };
+    return { who: 'either', assignee: null, pool: ids };
+  }
+  /** The rota for a turns task: the given ids, else the series' own rota, else everyone. */
+  function rotaFor(ids, series) {
+    let list;
+    if (ids) list = ids;
+    else if (series && series.rotation === 'alternate' && activeOnly(parseIds(series.rotation_members_json)).length >= 2) list = activeOnly(parseIds(series.rotation_members_json));
+    else list = activeIds();
+    if (list.length < 2) throw badRequest('Taking turns needs at least two people');
+    return list;
+  }
+  function whoseTurn(list, assigneeId, current, actorId) {
+    if (assigneeId) {
+      if (!list.includes(assigneeId)) throw badRequest('That person is not in the turns');
+      return assigneeId;
+    }
+    if (current && list.includes(current)) return current;
+    if (list.includes(actorId)) return actorId;
+    return list[0];
+  }
+  /** Active member ids the task concerns right now. */
+  function audience(task) {
+    if (task.who !== 'either') return task.assignee_id && ctx.members.get(task.assignee_id) ? [task.assignee_id] : [];
+    const pool = activeOnly(parseIds(task.pool_json));
+    return pool.length ? pool : activeIds();
   }
 
   /** Run fn in a transaction; then publish SSE and run queued side effects (push, toasts). */
@@ -96,6 +144,27 @@ export function createTaskService(ctx) {
     },
 
     subtasksOf: (id) => q.subtasks.all(id),
+    audience,
+
+    /** API.md Task.memberIds: the group of an anyone task (null = whole household), the rota of a turns task. */
+    memberIdsOf(row, series) {
+      if (row.who === 'either') {
+        const pool = activeOnly(parseIds(row.pool_json));
+        return pool.length && pool.length < activeIds().length ? pool : null;
+      }
+      if (row.who === 'turns') {
+        const s = series === undefined ? (row.series_id ? q.series.get(row.series_id) : null) : series;
+        return rotationOf(s);
+      }
+      return null;
+    },
+
+    /** Calendar title suffix for an anyone task ("anyone", "Alex or Sam"), else null. */
+    audienceLabelFor(task) {
+      if (task.who !== 'either') return null;
+      const pool = activeOnly(parseIds(task.pool_json));
+      return audienceLabel(pool.map((id) => ctx.members.name(id)), !pool.length);
+    },
 
     /** API.md Task object. */
     serialize(row) {
@@ -107,6 +176,7 @@ export function createTaskService(ctx) {
         notes: row.notes || '',
         who: row.who,
         assigneeId: row.who === 'either' ? null : row.assignee_id,
+        memberIds: api.memberIdsOf(row, series),
         dueDate: row.due_date,
         dueTime: row.due_time,
         durationMin: row.duration_min,
@@ -140,9 +210,19 @@ export function createTaskService(ctx) {
     // ----- writes ----------------------------------------------------------------------------------------------
     create(actorId, input, { source = 'app' } = {}) {
       return write((effects) => {
-        const who = input.who;
+        let who = input.who || 'member';
+        const ids = checkIds(input.memberIds);
         let assignee = null;
-        if (who !== 'either') assignee = requireMember(input.assigneeId || actorId);
+        let pool = [];
+        let rota = [];
+        if (who === 'member') {
+          assignee = requireMember(input.assigneeId || actorId);
+        } else if (who === 'either') {
+          ({ who, assignee, pool } = anyoneOf(ids));
+        } else {
+          rota = rotaFor(ids, null);
+          assignee = whoseTurn(rota, input.assigneeId ? requireMember(input.assigneeId) : null, null, actorId);
+        }
         let dueDate = input.dueDate || null;
         const dueTime = input.dueTime || null;
         let rrule = null;
@@ -154,7 +234,7 @@ export function createTaskService(ctx) {
           rrule = defaultWeeklyRule(dueDate || today());
         }
         if ((rrule || dueTime) && !dueDate) dueDate = today();
-        const seriesId = rrule ? createSeries(rrule, mode, who) : null;
+        const seriesId = rrule ? createSeries(rrule, mode, who === 'turns' ? rota : []) : null;
         const id = newId('t');
         const ts = now();
         q.insert.run({
@@ -164,6 +244,7 @@ export function createTaskService(ctx) {
           notes: input.notes || '',
           who,
           assignee_id: assignee,
+          pool_json: JSON.stringify(pool),
           due_date: dueDate,
           due_time: dueTime,
           duration_min: input.durationMin || 30,
@@ -174,6 +255,7 @@ export function createTaskService(ctx) {
         });
         (input.subtasks || []).forEach((title, i) => q.insertSub.run(newId('s'), id, title, 0, i, ts));
         log(id, actorId, 'created', {}, source);
+        if (who === 'turns') log(id, actorId, 'rotation', { order: rota }, source);
         enqueue(id);
         const row = q.get.get(id);
         notifyAssigned(effects, row, actorId);
@@ -191,9 +273,25 @@ export function createTaskService(ctx) {
         if (body.notes !== undefined && body.notes !== row.notes) { next.notes = body.notes; log(id, actorId, 'notes', {}, source); }
         if (body.durationMin !== undefined) next.duration_min = body.durationMin;
 
-        if (body.who !== undefined || body.assigneeId !== undefined) {
+        const whoTouched = body.who !== undefined || body.assigneeId !== undefined || body.memberIds !== undefined;
+        const ids = checkIds(body.memberIds);
+        if (whoTouched) {
           next.who = body.who || row.who;
-          next.assignee_id = next.who === 'either' ? null : requireMember(body.assigneeId || row.assignee_id || actorId);
+          if (body.who === undefined && ids && row.who === 'member') throw badRequest('memberIds needs who: either or turns');
+          if (next.who === 'member') {
+            next.assignee_id = requireMember(body.assigneeId || row.assignee_id || actorId);
+            next.pool_json = '[]';
+          } else if (next.who === 'either') {
+            let g;
+            if (body.memberIds !== undefined) g = anyoneOf(ids);
+            else if (row.who === 'either') g = anyoneOf(activeOnly(parseIds(row.pool_json)));
+            else g = anyoneOf(null);
+            next.who = g.who;
+            next.assignee_id = g.assignee;
+            next.pool_json = JSON.stringify(g.pool);
+          } else {
+            next.pool_json = '[]'; // turns: the rota and whose turn are settled once the series is known (below)
+          }
         }
         if (body.dueDate !== undefined) {
           next.due_date = body.dueDate;
@@ -221,7 +319,7 @@ export function createTaskService(ctx) {
               log(id, actorId, 'repeat', { rrule }, source);
             }
           } else {
-            next.series_id = createSeries(rrule, mode, next.who);
+            next.series_id = createSeries(rrule, mode, []);
             log(id, actorId, 'repeat', { rrule }, source);
           }
           seriesActive = true;
@@ -230,15 +328,26 @@ export function createTaskService(ctx) {
         if (next.who === 'turns' && !seriesActive) {
           if (body.who === 'turns') throw badRequest('Taking turns needs a repeat');
           next.who = 'member';
+          next.assignee_id = requireMember(next.assignee_id || actorId);
         }
         if (next.series_id) {
           const s = q.series.get(next.series_id);
-          const rotation = next.who === 'turns' ? 'alternate' : 'none';
-          if (s.rotation !== rotation) q.updateSeries.run(s.rrule, s.mode, rotation, s.rotation_members_json, s.active, now(), s.id);
+          if (next.who === 'turns') {
+            const before = s.rotation === 'alternate' ? parseIds(s.rotation_members_json) : [];
+            const rota = whoTouched || s.rotation !== 'alternate' ? rotaFor(ids, s) : rotationOf(s);
+            if (whoTouched) next.assignee_id = whoseTurn(rota, body.assigneeId ? requireMember(body.assigneeId) : null, row.assignee_id, actorId);
+            if (s.rotation !== 'alternate' || !sameList(before, rota)) {
+              q.updateSeries.run(s.rrule, s.mode, 'alternate', JSON.stringify(rota), s.active, now(), s.id);
+              log(id, actorId, 'rotation', { order: rota }, source);
+            }
+          } else if (s.rotation !== 'none') {
+            q.updateSeries.run(s.rrule, s.mode, 'none', '[]', s.active, now(), s.id);
+          }
         }
 
-        if (next.who !== row.who || next.assignee_id !== row.assignee_id) {
-          log(id, actorId, 'assigned', { who: next.who, to: next.assignee_id }, source);
+        if (next.who !== row.who || next.assignee_id !== row.assignee_id || (next.who === 'either' && next.pool_json !== row.pool_json)) {
+          const pool = next.who === 'either' ? parseIds(next.pool_json) : [];
+          log(id, actorId, 'assigned', { who: next.who, to: next.assignee_id, ...(pool.length ? { among: pool } : {}) }, source);
           notifyAssigned(effects, next, actorId);
         }
         if (next.due_date !== row.due_date || next.due_time !== row.due_time) {
@@ -271,6 +380,7 @@ export function createTaskService(ctx) {
               notes: row.notes,
               who: row.who,
               assignee_id: assignee,
+              pool_json: row.who === 'either' ? row.pool_json : '[]',
               due_date: due,
               due_time: row.due_time,
               duration_min: row.duration_min,
@@ -324,7 +434,7 @@ export function createTaskService(ctx) {
       return write(() => {
         const who = row.who === 'turns' ? 'turns' : 'member';
         log(id, actorId, 'assigned', { who, to: actorId, claimed: true });
-        const saved = save({ ...row, who, assignee_id: actorId });
+        const saved = save({ ...row, who, assignee_id: actorId, pool_json: '[]' });
         enqueue(id);
         return saved;
       });
@@ -413,6 +523,68 @@ export function createTaskService(ctx) {
       });
     },
 
+    // ----- a member leaves ---------------------------------------------------------------------------------------
+    /**
+     * Called by members.remove inside its transaction, after the member row has removed_at set. Their open tasks go to
+     * reassignTo ('anyone' or a member id), they leave every group and rota. Returns how many open tasks changed.
+     */
+    releaseMember(actorId, memberId, reassignTo = 'anyone') {
+      const moved = new Set();
+      const giveAway = () => (reassignTo === 'anyone'
+        ? { who: 'either', assignee_id: null, pool_json: '[]' }
+        : { who: 'member', assignee_id: reassignTo, pool_json: '[]' });
+      const apply = (t, fields, logIt = true) => {
+        const next = { ...t, ...fields };
+        if (logIt) log(t.id, actorId, 'assigned', { who: next.who, to: next.assignee_id, reason: 'member_removed', removed: memberId });
+        save(next);
+        enqueue(t.id);
+        moved.add(t.id);
+      };
+      const stopRotation = (s) => q.updateSeries.run(s.rrule, s.mode, 'none', '[]', s.active, now(), s.id);
+
+      // Rotas first: they decide whose turn the open instance becomes.
+      for (const s of q.rotations.all()) {
+        const old = parseIds(s.rotation_members_json);
+        if (!old.includes(memberId)) continue;
+        const list = old.filter((id) => id !== memberId && ctx.members.get(id));
+        const open = q.openOf.all().filter((t) => t.series_id === s.id && t.who === 'turns');
+        if (list.length >= 2) {
+          q.updateSeries.run(s.rrule, s.mode, 'alternate', JSON.stringify(list), s.active, now(), s.id);
+          if (open[0]) log(open[0].id, actorId, 'rotation', { order: list, reason: 'member_removed', removed: memberId }, 'system');
+          for (const t of open) {
+            if (t.assignee_id !== memberId) continue;
+            const i = old.indexOf(memberId);
+            let next = list[0];
+            for (let k = 1; k < old.length; k++) {
+              const cand = old[(i + k) % old.length];
+              if (list.includes(cand)) { next = cand; break; }
+            }
+            apply(t, { assignee_id: next });
+          }
+        } else {
+          stopRotation(s);
+          for (const t of open) apply(t, list.length === 1 ? { who: 'member', assignee_id: list[0], pool_json: '[]' } : giveAway());
+        }
+      }
+
+      for (const t of q.openOf.all()) {
+        if ((t.who === 'member' || t.who === 'turns') && t.assignee_id === memberId) {
+          if (t.who === 'turns' && t.series_id) {
+            const s = q.series.get(t.series_id);
+            if (s && s.rotation !== 'none') stopRotation(s);
+          }
+          apply(t, giveAway());
+        } else if (t.who === 'either') {
+          const pool = parseIds(t.pool_json);
+          if (!pool.includes(memberId)) continue;
+          const rest = pool.filter((id) => id !== memberId && ctx.members.get(id));
+          if (rest.length === 1) apply(t, { who: 'member', assignee_id: rest[0], pool_json: '[]' });
+          else apply(t, { pool_json: JSON.stringify(rest.length >= activeIds().length ? [] : rest) }, false);
+        }
+      }
+      return moved.size;
+    },
+
     // ----- inbound calendar changes ----------------------------------------------------------------------------
     /** A person moved the event in their calendar: take the new time (no rev check; the calendar may change time). */
     applyCalendarMove(taskId, { dueDate, dueTime, durationMin }, account) {
@@ -442,9 +614,12 @@ export function createTaskService(ctx) {
         write(() => {
           const id = newId('t');
           const ts = now();
+          let who = last.who;
+          let assignee = who === 'either' ? null : who === 'turns' ? nextInRotation(s, last.assignee_id) : last.assignee_id;
+          if (who === 'member' && !ctx.members.get(assignee)) { who = 'either'; assignee = null; } // they left the household
           q.insert.run({
-            id, series_id: s.id, title: last.title, notes: last.notes, who: last.who,
-            assignee_id: last.who === 'either' ? null : last.who === 'turns' ? nextInRotation(s, last.assignee_id) : last.assignee_id,
+            id, series_id: s.id, title: last.title, notes: last.notes, who,
+            assignee_id: assignee, pool_json: who === 'either' && last.who === 'either' ? last.pool_json : '[]',
             due_date: due, due_time: last.due_time, duration_min: last.duration_min, calendar_on: last.calendar_on,
             created_by: last.created_by, created_at: ts, updated_at: ts,
           });

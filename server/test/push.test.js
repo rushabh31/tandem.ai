@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { setupPair } from './helpers.js';
+import { setupPair, setupHousehold } from './helpers.js';
 
 const sub = (n) => ({ endpoint: `https://push.example.com/send/${n}`, expirationTime: null, keys: { p256dh: 'BOr' + 'x'.repeat(80), auth: 'authsecret12' }, deviceLabel: 'Phone' });
 
@@ -92,5 +92,47 @@ test('partner-done pushes are bundled', async () => {
   await h.ctx.notify.flush();
   assert.equal(h.push.sent.length, 1);
   assert.equal(h.push.sent[0].payload.body, '3 things are done.');
+  await h.close();
+});
+
+test('due-soon reaches the audience: a group, the whole household, or the current turn', async () => {
+  const h = await setupHousehold(3);
+  const [mA, mS, mJ] = h.members;
+  for (let i = 0; i < 3; i++) await h.clients[i].post('/api/push/subscribe', sub(20 + i));
+  const ep = (i) => sub(20 + i).endpoint;
+  const who = (title) => h.push.sent.filter((s) => s.payload.body === title).map((s) => s.endpoint).sort();
+  await h.clients[0].post('/api/tasks', { title: 'Group job', who: 'either', memberIds: [mA.id, mJ.id], dueDate: '2026-12-07', dueTime: '10:15' });
+  await h.clients[0].post('/api/tasks', { title: 'House job', who: 'either', dueDate: '2026-12-07', dueTime: '10:20' });
+  await h.clients[0].post('/api/tasks', { title: 'Turn job', who: 'turns', memberIds: [mS.id, mJ.id], dueDate: '2026-12-07', dueTime: '10:25' });
+  h.ctx.notify.checkDue();
+  await h.ctx.notify.flush();
+  assert.deepEqual(who('Group job'), [ep(0), ep(2)].sort());
+  assert.deepEqual(who('House job'), [ep(0), ep(1), ep(2)].sort());
+  assert.deepEqual(who('Turn job'), [ep(1)]);
+  await h.close();
+});
+
+test('"someone finished something" reaches every other member who opted in, never the actor', async () => {
+  const h = await setupHousehold(3);
+  for (let i = 0; i < 3; i++) {
+    await h.clients[i].patch('/api/settings', { notifyPartnerDone: i !== 2 });
+    await h.clients[i].post('/api/push/subscribe', sub(30 + i));
+  }
+  const t = (await h.clients[0].post('/api/tasks', { title: 'Hang shelves' })).body.task;
+  await h.clients[0].post(`/api/tasks/${t.id}/complete`);
+  h.clock.advance(3 * 60e3);
+  await h.ctx.notify.flush();
+  assert.deepEqual(h.push.sent.map((s) => s.endpoint), [sub(31).endpoint]);
+  assert.equal(h.push.sent[0].payload.title, 'Alex finished something');
+  await h.close();
+});
+
+test('creating an anyone task sends no assignment push', async () => {
+  const h = await setupHousehold(3);
+  for (let i = 0; i < 3; i++) await h.clients[i].post('/api/push/subscribe', sub(40 + i));
+  await h.clients[0].post('/api/tasks', { title: 'Open job', who: 'either', dueDate: '2026-12-09' });
+  await h.clients[0].post('/api/tasks', { title: 'Group job', who: 'either', memberIds: [h.members[1].id, h.members[2].id], dueDate: '2026-12-09' });
+  await h.ctx.notify.flush();
+  assert.equal(h.push.sent.length, 0);
   await h.close();
 });

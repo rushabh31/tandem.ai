@@ -27,6 +27,8 @@ export function createNotify(ctx, { sender } = {}) {
       VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(endpoint) DO UPDATE SET member_id = excluded.member_id, p256dh = excluded.p256dh,
       auth = excluded.auth, device_label = excluded.device_label`),
     deleteSub: db.prepare('DELETE FROM push_subscriptions WHERE endpoint = ? AND member_id = ?'),
+    deleteSubsOf: db.prepare('DELETE FROM push_subscriptions WHERE member_id = ?'),
+    deleteUnsentOf: db.prepare('DELETE FROM notification_log WHERE member_id = ? AND sent_at IS NULL'),
     openTimed: db.prepare("SELECT * FROM tasks WHERE status = 'open' AND deleted_at IS NULL AND due_date = ? AND due_time IS NOT NULL"),
     openAllDay: db.prepare("SELECT * FROM tasks WHERE status = 'open' AND deleted_at IS NULL AND due_date = ? AND due_time IS NULL"),
     overdue: db.prepare("SELECT * FROM tasks WHERE status = 'open' AND deleted_at IS NULL AND due_date < ?"),
@@ -34,7 +36,7 @@ export function createNotify(ctx, { sender } = {}) {
   };
 
   const now = () => nowIso(clock);
-  const recipients = (task) => (task.who === 'either' ? ctx.members.list().map((m) => m.id) : task.assignee_id ? [task.assignee_id] : []);
+  const recipients = (task) => ctx.tasks.audience(task);
 
   /** When may a non-urgent push go out? Now, or the end of quiet hours. */
   function sendAfter(urgent) {
@@ -75,11 +77,17 @@ export function createNotify(ctx, { sender } = {}) {
     },
     subscriptions: (memberId) => q.subs.all(memberId),
 
+    /** A removed member: drop their devices and anything still queued for them. */
+    forgetMember(memberId) {
+      q.deleteSubsOf.run(memberId);
+      q.deleteUnsentOf.run(memberId);
+    },
+
     async test(memberId) {
       return deliver(memberId, { title: 'Tandem', body: 'Notifications are working.', url: '/', tag: 'test' });
     },
 
-    /** Task given to someone by the other person. */
+    /** Task given to someone by someone else. */
     assigned(task, actorId) {
       const to = task.assignee_id;
       if (!to || to === actorId || !ctx.settings.member(to).notifyAssigned) return;
@@ -92,7 +100,7 @@ export function createNotify(ctx, { sender } = {}) {
       }, { taskId: task.id });
     },
 
-    /** The other member finished something; bundled when several land within a couple of minutes. */
+    /** Someone else finished something; bundled when several land within a couple of minutes. */
     partnerDone(task, actorId) {
       for (const m of ctx.members.list()) {
         if (m.id === actorId || !ctx.settings.member(m.id).notifyPartnerDone) continue;

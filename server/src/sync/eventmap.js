@@ -7,9 +7,11 @@ import { sha256 } from '../lib/crypto.js';
  * { title, description, allDay, start, end, timeZone, transparent, reminder: { mode: 'none'|'default'|'minutes', minutes? } }
  * allDay: start/end are dates (end exclusive). Timed: start/end are UTC ISO instants.
  */
-export function buildEvent(task, subtasks, { tz, publicUrl, reminderMinutes = 30 }) {
+export function buildEvent(task, subtasks, { tz, publicUrl, reminderMinutes = 30, audienceLabel = null }) {
   const done = task.status === 'done';
-  const title = (done ? '✓ ' : '') + task.title + (task.who === 'either' ? ' (either of us)' : '');
+  // An anyone task says who it is open to: "(anyone)" for the whole household, "(Alex or Sam)" for a group.
+  const suffix = task.who === 'either' ? ` (${audienceLabel || 'anyone'})` : '';
+  const title = (done ? '✓ ' : '') + task.title + suffix;
   const parts = [];
   if (task.notes) parts.push(task.notes);
   if (subtasks.length) parts.push('Steps:\n' + subtasks.map((s) => `${s.done ? '[x]' : '[ ]'} ${s.title}`).join('\n'));
