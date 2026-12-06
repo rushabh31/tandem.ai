@@ -1,12 +1,12 @@
 # Tandem as a Portainer stack (Stacks > Add stack > Web editor). Guide: https://rushabh.info/tandem.ai/docs/getting-started/portainer/
 # Before deploying, on the server:
-#   cd /srv/tandem && docker build -t tandem:0.1.0 .
+#   cd /srv/tandem && docker build -t tandem:0.2.0 .
 #   mkdir -p data secrets && sudo chown 1000:1000 data secrets
 #   cp .env.example .env && chmod 600 .env   # then fill it in
 # Change /srv/tandem below if the folder is elsewhere. Keys stay in .env; they are never put in the stack itself.
 services:
   tandem-init:
-    image: tandem:0.1.0
+    image: tandem:0.2.0
     pull_policy: never
     container_name: tandem-init
     user: "0:0"
@@ -25,7 +25,7 @@ services:
       - /srv/tandem:/project:ro
 
   tandem:
-    image: tandem:0.1.0
+    image: tandem:0.2.0
     pull_policy: never
     container_name: tandem
     user: "1000:1000"

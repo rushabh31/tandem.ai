@@ -5,7 +5,7 @@ name: tandem
 services:
   # Creates the generated secrets once (session key, token encryption key, VAPID pair). Never overwrites a file.
   tandem-init:
-    image: tandem:0.1.0
+    image: tandem:0.2.0
     build:
       context: .
     container_name: tandem-init
@@ -17,7 +17,7 @@ services:
       - ./secrets:/secrets
 
   tandem:
-    image: tandem:0.1.0
+    image: tandem:0.2.0
     build:
       context: .
     container_name: tandem
