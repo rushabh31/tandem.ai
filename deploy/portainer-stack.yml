@@ -1,4 +1,4 @@
-# Tandem as a Portainer stack (Stacks > Add stack > Web editor). See docs/getting-started.md, "Using Portainer instead".
+# Tandem as a Portainer stack (Stacks > Add stack > Web editor). Guide: https://rushabh.info/tandem.ai/docs/getting-started/portainer/
 # Before deploying, on the server:
 #   cd /srv/tandem && docker build -t tandem:0.1.0 .
 #   mkdir -p data secrets && sudo chown 1000:1000 data secrets

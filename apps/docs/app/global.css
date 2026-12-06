@@ -1,0 +1,170 @@
+@import 'tailwindcss';
+@import 'fumadocs-ui/css/neutral.css';
+@import 'fumadocs-ui/css/preset.css';
+
+/*
+ * Tandem theme for the docs. Token values come from the app itself (web/app.css):
+ * warm paper background, household green as the primary, blue and amber for the two members.
+ * Light and dark follow Fumadocs' `.dark` class.
+ */
+@theme {
+  --font-sans: var(--font-inter), Inter, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
+  --font-mono: var(--font-jetbrains), 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-fd-background: #fbf7f0;
+  --color-fd-foreground: #2a2520;
+  --color-fd-muted: #f3ece0;
+  --color-fd-muted-foreground: #62584e;
+  --color-fd-popover: #ffffff;
+  --color-fd-popover-foreground: #2a2520;
+  --color-fd-card: #ffffff;
+  --color-fd-card-foreground: #2a2520;
+  --color-fd-border: #e6ddce;
+  --color-fd-primary: #2f6b52;
+  --color-fd-primary-foreground: #ffffff;
+  --color-fd-secondary: #f7f1e7;
+  --color-fd-secondary-foreground: #3d352e;
+  --color-fd-accent: rgba(47, 107, 82, 0.09);
+  --color-fd-accent-foreground: #245540;
+  --color-fd-ring: rgba(47, 107, 82, 0.38);
+
+  --color-fd-info: #2b59c3;
+  --color-fd-warning: #b4530a;
+  --color-fd-error: #b3261e;
+  --color-fd-success: #2f6b52;
+  --color-fd-idea: #2f6b52;
+}
+
+.dark {
+  --color-fd-background: #141210;
+  --color-fd-foreground: #f3ede4;
+  --color-fd-muted: #24201c;
+  --color-fd-muted-foreground: #c2b8ab;
+  --color-fd-popover: #24201c;
+  --color-fd-popover-foreground: #f3ede4;
+  --color-fd-card: #1d1a17;
+  --color-fd-card-foreground: #f3ede4;
+  --color-fd-border: #3a332c;
+  --color-fd-primary: #7cc4a0;
+  --color-fd-primary-foreground: #10261b;
+  --color-fd-secondary: #24201c;
+  --color-fd-secondary-foreground: #e2d9cd;
+  --color-fd-accent: rgba(124, 196, 160, 0.13);
+  --color-fd-accent-foreground: #8fd3b0;
+  --color-fd-ring: rgba(124, 196, 160, 0.4);
+
+  --color-fd-info: #8fb0ff;
+  --color-fd-warning: #f2a65a;
+  --color-fd-error: #ff8a80;
+  --color-fd-success: #7cc4a0;
+  --color-fd-idea: #8fd3b0;
+}
+
+html {
+  scrollbar-gutter: stable;
+}
+
+html > body[data-scroll-locked] {
+  margin-right: 0px !important;
+  --removed-body-scroll-bar-size: 0px !important;
+}
+
+body {
+  font-feature-settings: 'tnum' 1;
+}
+
+.prose :where(h1, h2, h3, h4) {
+  letter-spacing: -0.02em;
+  font-weight: 600;
+}
+
+.dark .prose :where(figure, pre) {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 18px 40px -28px rgba(0, 0, 0, 0.8);
+}
+
+/* Member chips, for tables in the docs */
+.member-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  margin-right: 6px;
+  vertical-align: baseline;
+  background: var(--c);
+}
+.member-dot.is-square {
+  border-radius: 2px;
+}
+
+/* Screenshots in the docs */
+.shots {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+}
+.shots img {
+  margin: 0 !important;
+  border-radius: 14px;
+  border: 1px solid var(--color-fd-border);
+}
+
+/*
+ * The animated Tandem mark. The two members slide into the house once, then every 6 seconds
+ * they lean together, hop, and a "done" badge pops and fades.
+ */
+.tandem-mark .tm-a,
+.tandem-mark .tm-b,
+.tandem-mark .tm-badge {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.tandem-mark.is-animated .tm-a {
+  animation: tm-in-a 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) both, tm-hop-a 6s ease-in-out 1s infinite;
+}
+.tandem-mark.is-animated .tm-b {
+  animation: tm-in-b 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) 0.12s both, tm-hop-b 6s ease-in-out 1s infinite;
+}
+.tandem-mark.is-animated .tm-badge {
+  animation: tm-badge 6s cubic-bezier(0.34, 1.56, 0.64, 1) 1s infinite;
+  transform: scale(0);
+}
+.tandem-mark.is-animated .tm-check {
+  stroke-dasharray: 14;
+  stroke-dashoffset: 14;
+  animation: tm-check 6s ease-out 1s infinite;
+}
+
+@keyframes tm-in-a {
+  from { transform: translateX(-6px); opacity: 0; }
+  to { transform: translateX(0); opacity: 1; }
+}
+@keyframes tm-in-b {
+  from { transform: translateX(6px); opacity: 0; }
+  to { transform: translateX(0); opacity: 1; }
+}
+@keyframes tm-hop-a {
+  0%, 60%, 76%, 100% { transform: translate(0, 0); }
+  66% { transform: translate(1.6px, -3.2px); }
+}
+@keyframes tm-hop-b {
+  0%, 61%, 77%, 100% { transform: translate(0, 0); }
+  67% { transform: translate(-1.6px, -3.2px); }
+}
+@keyframes tm-badge {
+  0%, 63% { transform: scale(0); opacity: 1; }
+  70%, 90% { transform: scale(1); opacity: 1; }
+  97%, 100% { transform: scale(0.6); opacity: 0; }
+}
+@keyframes tm-check {
+  0%, 67% { stroke-dashoffset: 14; }
+  74%, 100% { stroke-dashoffset: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tandem-mark.is-animated .tm-a,
+  .tandem-mark.is-animated .tm-b,
+  .tandem-mark.is-animated .tm-badge,
+  .tandem-mark.is-animated .tm-check {
+    animation: none;
+  }
+}

@@ -1,0 +1,26 @@
+---
+title: "First sign-in"
+description: "Sign in with Google or Microsoft, connect each calendar and install the app on your phones."
+---
+
+1. Open `PUBLIC_URL` on a phone or laptop. Always use the public address, not the server's LAN IP: the session
+   cookie is marked Secure and every change is checked against `PUBLIC_URL`'s origin.
+2. Tap **Continue with Google** or **Continue with Microsoft** and sign in with the account listed in
+   `ALLOWED_MEMBERS`. Google shows a "Google hasn't verified this app" screen the first time: this is expected for a
+   private app (see [Google setup](/docs/sign-in/google#the-unverified-app-screen)).
+3. Tandem creates a calendar named **Household** in that account and starts syncing. Settings shows each person's
+   calendar as connected.
+4. The second person does the same on their own device.
+5. In **Settings**, each person can turn on notifications for this device, choose the morning digest time and
+   pick a theme.
+
+Anyone not in `ALLOWED_MEMBERS` lands back on the sign-in page with *"This home is private. Sign in with the
+account that was added for you."*
+
+## Install it on the phone
+
+Tandem is a Progressive Web App. On iPhone, open it in Safari, tap **Share**, then **Add to Home Screen** (iOS
+only allows web push notifications for apps added to the home screen). On Android, use **Install app** in the
+browser menu.
+
+Next: [using Tandem](/docs/using).

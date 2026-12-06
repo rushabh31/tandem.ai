@@ -1,0 +1,9 @@
+{
+  "title": "Operations",
+  "icon": "Terminal",
+  "pages": [
+    "backup-and-restore",
+    "troubleshooting",
+    "security"
+  ]
+}

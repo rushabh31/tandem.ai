@@ -1,0 +1,28 @@
+---
+title: "Use Portainer"
+description: "Run Tandem as a Portainer stack, with its keys kept in .env on the server."
+---
+
+If you manage containers with Portainer, use [`deploy/portainer-stack.yml`](https://github.com/rushabh31/tandem.ai/blob/main/deploy/portainer-stack.yml).
+Portainer stacks can't build images, so build it once on the server, then add the stack:
+
+```sh
+cd /srv/tandem && docker build -t tandem:0.1.0 .
+mkdir -p data secrets && sudo chown 1000:1000 data secrets
+cp .env.example .env    # fill it in as in [Fill in .env](/docs/getting-started/install), then: chmod 600 .env
+```
+
+In Portainer, open **Stacks > Add stack > Web editor**, paste the file, change the three `/srv/tandem` paths if your
+folder is elsewhere, and click **Deploy the stack**. The init container copies `.env` into the secrets folder, so the
+keys never appear in Portainer's stack environment. After you edit `.env`, stop and start the stack.
+
+## How the stack works
+
+- `tandem-init` runs once on every start. It creates the generated secrets if they are missing, copies `.env` into the
+  secrets folder as `app.env`, and fixes ownership so the app (uid 1000) can read it.
+- `tandem` loads `app.env` and starts the server. The container is read-only, drops every capability and has a health
+  check on `/healthz`.
+- The image is built locally, so the stack sets `pull_policy: never`. After you pull a new version, build it again with
+  a new tag, change both `image:` lines in the stack and redeploy.
+
+Next: [put it behind HTTPS](/docs/getting-started/https).

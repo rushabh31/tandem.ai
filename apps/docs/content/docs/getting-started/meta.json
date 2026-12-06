@@ -1,0 +1,11 @@
+{
+  "title": "Getting started",
+  "icon": "Rocket",
+  "pages": [
+    "index",
+    "install",
+    "portainer",
+    "https",
+    "first-sign-in"
+  ]
+}

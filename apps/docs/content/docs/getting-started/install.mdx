@@ -1,0 +1,100 @@
+---
+title: "Install with Docker Compose"
+description: "Get the code, fill in .env and start Tandem with Docker Compose."
+---
+
+Run these on the server that will host Tandem. You need Docker with Compose v2, and the [OAuth clients](/docs/getting-started#create-the-oauth-clients) for the providers you use.
+
+<Steps>
+<Step>
+
+### Get the code
+
+```sh
+git clone https://github.com/rushabh31/tandem.ai.git /srv/tandem
+cd /srv/tandem
+```
+
+Any folder works; this guide uses `/srv/tandem`. Create the two folders the container writes to and give them to
+uid 1000, the user the container runs as:
+
+```sh
+mkdir -p data secrets
+sudo chown 1000:1000 data secrets
+```
+
+- `data/` holds the SQLite database (`tandem.db`) and nightly backups.
+- `secrets/` holds keys that `tandem-init` generates on the first start (session key, token encryption key, Web
+  Push keys). Never delete it: see [Backup, restore and update](/docs/operations/backup-and-restore).
+
+<Callout type="info">
+**No shell on your NAS?** Some NAS systems run Compose projects from a web interface. Use `docker-compose.yml` as
+the project file. The only special requirement is that `data/` and `secrets/` must be writable by uid 1000; if
+the NAS cannot change ownership, make the folders writable for everyone or run `tandem-init` once as root.
+</Callout>
+
+</Step>
+<Step>
+
+### Fill in `.env`
+
+```sh
+cp .env.example .env
+chmod 600 .env
+nano .env
+```
+
+The settings that matter on day one:
+
+```ini
+PUBLIC_URL=https://tandem.example.com
+TZ_HOME=America/New_York
+TZ=America/New_York
+
+# The only two accounts that can sign in, in member order.
+ALLOWED_MEMBERS=google:you@example.com,microsoft:partner@example.com
+MEMBER1_NAME=Alex
+MEMBER2_NAME=Sam
+
+GOOGLE_CLIENT_ID=1234567890-abc.apps.googleusercontent.com
+GOOGLE_CLIENT_SECRET=...
+MS_CLIENT_ID=00000000-0000-0000-0000-000000000000
+MS_CLIENT_SECRET=...
+
+VAPID_SUBJECT=mailto:you@example.com
+```
+
+- `PUBLIC_URL` must be exactly the address people type, with `https://` and no trailing slash.
+- `ALLOWED_MEMBERS` entries are `provider:email`. The email must be the account's verified address. Use
+  `google:` for both people if you both use Google.
+- `TZ_HOME` is the household time zone (an IANA name such as `Europe/London`). Set `TZ` to the same value so log
+  timestamps match.
+
+Every setting is described in the [configuration reference](/docs/configuration). The assistant is optional and off
+without an API key: see [AI assistant](/docs/configuration/ai-assistant).
+
+</Step>
+<Step>
+
+### Start it
+
+```sh
+docker compose up -d --build
+docker compose ps
+```
+
+You should see `tandem-init` with state "exited (0)" and `tandem` turning "healthy" after about 20 seconds. Check
+it from the server itself:
+
+```sh
+curl -fsS http://127.0.0.1:8080/healthz      # {"ok":true}
+docker compose logs -f tandem                # migrations and start-up are logged here
+```
+
+The app listens on host port **8080**. To use another port, set `TANDEM_PORT=8090` (for example) in `.env` and run
+`docker compose up -d` again.
+
+</Step>
+</Steps>
+
+Next: [put it behind HTTPS](/docs/getting-started/https).

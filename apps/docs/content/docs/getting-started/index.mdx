@@ -1,0 +1,48 @@
+---
+title: "Overview"
+description: "What you need, and the path from an empty server to both of you signed in."
+---
+
+This guide installs Tandem with Docker Compose on a Linux server or NAS, puts it behind HTTPS and walks through the
+first sign-in. Plan on about 30 minutes, most of it in the Google and Microsoft consoles.
+
+## Prerequisites
+
+- An always-on Linux machine or NAS with **Docker** and **Docker Compose v2** (`docker compose version`).
+- A hostname for the app, for example `tandem.example.com`, and a way to serve it over **HTTPS** (see step 6).
+- Each person's sign-in account: a Google account or a personal Microsoft account. The two people can use
+  different providers.
+
+The image is built on your machine from the `Dockerfile` (Node 24). Nothing is pulled from a private
+registry.
+
+## Create the OAuth clients
+
+Tandem has no passwords of its own: each person signs in with Google or Microsoft, and that same sign-in connects
+their calendar. Create a client for each provider you need before the first start:
+
+- [Google setup](/docs/sign-in/google)
+- [Microsoft setup](/docs/sign-in/microsoft)
+
+Both need your final public address, because the redirect URIs are `PUBLIC_URL/auth/google/callback` and
+`PUBLIC_URL/auth/microsoft/callback`.
+
+## The path
+
+<Steps>
+<Step>
+
+**[Install with Docker Compose](/docs/getting-started/install)**: get the code, fill in `.env`, start the containers. Or use [Portainer](/docs/getting-started/portainer).
+
+</Step>
+<Step>
+
+**[Put it behind HTTPS](/docs/getting-started/https)**: Caddy, nginx or a Cloudflare Tunnel.
+
+</Step>
+<Step>
+
+**[First sign-in](/docs/getting-started/first-sign-in)**: each person signs in once and their Household calendar appears.
+
+</Step>
+</Steps>

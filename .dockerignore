@@ -9,6 +9,7 @@
 .git
 tools
 server/test
-docs
+apps
+assets
 *.md
 .github

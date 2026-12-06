@@ -1,0 +1,8 @@
+{
+  "title": "Sign-in and calendars",
+  "icon": "KeyRound",
+  "pages": [
+    "google",
+    "microsoft"
+  ]
+}

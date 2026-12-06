@@ -1,0 +1,60 @@
+---
+title: "Put it behind HTTPS"
+description: "Caddy, nginx or a Cloudflare Tunnel in front of Tandem, and why port 8080 stays private."
+---
+
+Tandem itself speaks plain HTTP on port 8080 and expects a proxy or tunnel in front of it that terminates TLS.
+Pick one.
+
+## Caddy (automatic certificates)
+
+```text
+tandem.example.com {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+Caddy gets and renews a Let's Encrypt certificate by itself. It passes the live update stream (`/api/events`,
+server-sent events) through without extra settings.
+
+## nginx
+
+```nginx
+server {
+    listen 443 ssl http2;
+    server_name tandem.example.com;
+    # ssl_certificate / ssl_certificate_key from certbot or your own CA
+
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+    }
+
+    # Live updates use server-sent events: do not buffer them.
+    location /api/events {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_buffering off;
+        proxy_read_timeout 1h;
+    }
+}
+```
+
+## Cloudflare Tunnel (no open ports)
+
+If the server is at home behind a router, a Cloudflare Tunnel avoids port forwarding. In the Cloudflare Zero Trust
+dashboard, create a tunnel, run its connector (`cloudflared`) on the server or in Docker, and add a public hostname
+`tandem.example.com` with service `http://<server-address>:8080`. Do not put Cloudflare Access in front of it:
+Tandem has its own sign-in, and an extra login screen breaks the OAuth redirects and the installed app.
+
+<Callout type="warn">
+**Do not expose port 8080 directly to the internet.** Tandem trusts the `X-Forwarded-For` header from whatever
+connects to it (for per-IP rate limits), so it should only be reachable through your proxy or tunnel and your
+local network. If the proxy runs on the same machine, you can publish the port on localhost only by changing the
+`ports:` line in `docker-compose.yml` to `"127.0.0.1:8080:8080"`.
+</Callout>
+
+Next: [first sign-in](/docs/getting-started/first-sign-in).

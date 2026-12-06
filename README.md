@@ -1,13 +1,31 @@
-# Tandem
+<div align="center">
 
-**Run the house together.** Tandem is a small, self-hosted task app for a two-person household. Share and assign
-chores, let them repeat, and see every task in your own Google or Outlook calendar.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/tandem-banner-dark.gif">
+  <source media="(prefers-color-scheme: light)" srcset="assets/tandem-banner-light.gif">
+  <img src="assets/tandem-banner-light.gif" alt="Tandem: run the house together. Add a task, assign it, it lands on both calendars, done." width="1000">
+</picture>
 
-<p align="center">
-  <img src="docs/assets/demo.gif" alt="Tandem demo: completing a task, the Household and Week views, and quick add" width="320">
+### A self-hosted task app for two. Every chore has an owner, and every date is on both your calendars.
+
+**[Website](https://rushabh.info/tandem.ai/)** · **[Docs](https://rushabh.info/tandem.ai/docs/)** · **[Getting started](https://rushabh.info/tandem.ai/docs/getting-started/)**
+
+Share and assign chores, let them repeat, and see every task in your own Google or Outlook calendar.
+
+<p>
+  <img alt="Node 24" src="https://img.shields.io/badge/Node_24-Fastify_5-2F6B52?logo=nodedotjs&logoColor=white">
+  <img alt="SQLite" src="https://img.shields.io/badge/SQLite-one_file-003B57?logo=sqlite&logoColor=white">
+  <img alt="PWA" src="https://img.shields.io/badge/PWA-no_build_step-5A0FC8?logo=pwa&logoColor=white">
+  <img alt="Docker" src="https://img.shields.io/badge/Docker-one_container-2496ED?logo=docker&logoColor=white">
+  <img alt="Google Calendar" src="https://img.shields.io/badge/Google_Calendar-two--way-4285F4?logo=googlecalendar&logoColor=white">
+  <img alt="Outlook" src="https://img.shields.io/badge/Outlook.com-two--way-0078D4">
 </p>
 
-**Full documentation and setup guide: <https://rushabh31.github.io/tandem.ai/>**
+</div>
+
+---
+
+## What it is
 
 - One person can use a Google account and the other a personal Microsoft (Outlook.com) account, or both can use the same provider.
 - Each person signs in with that account, and the same sign-in connects their calendar. No extra passwords.
@@ -28,9 +46,9 @@ chores, let them repeat, and see every task in your own Google or Outlook calend
 | **Assistant (optional)** | With an Anthropic API key: smarter quick add, break a job into steps, suggest a fairer split, plan the week into free slots, answer questions, write the daily line. It only proposes; nothing changes until someone taps Apply. A monthly budget cap switches it off automatically. |
 
 <p align="center">
-  <img src="docs/assets/screenshot-today.png" alt="Today view" width="220">
-  <img src="docs/assets/screenshot-household.png" alt="Household view" width="220">
-  <img src="docs/assets/screenshot-week.png" alt="Week view" width="220">
+  <img src="assets/demo.gif" alt="Tandem on a phone: completing a task, the Household and Week views, and quick add" width="220">
+  <img src="assets/screenshot-household.png" alt="Household view" width="220">
+  <img src="assets/screenshot-week.png" alt="Week view" width="220">
 </p>
 
 ## How it works
@@ -86,11 +104,11 @@ Point your proxy or tunnel at port 8080 of the server, open `PUBLIC_URL` on your
 
 Before the first sign-in, create the OAuth client(s):
 
-- [Google setup](https://rushabh31.github.io/tandem.ai/google.html): Google Cloud project, Calendar API, consent screen, Web client.
-- [Microsoft setup](https://rushabh31.github.io/tandem.ai/microsoft.html): Entra app registration for personal Microsoft accounts.
+- [Google setup](https://rushabh.info/tandem.ai/docs/sign-in/google/): Google Cloud project, Calendar API, consent screen, Web client.
+- [Microsoft setup](https://rushabh.info/tandem.ai/docs/sign-in/microsoft/): Entra app registration for personal Microsoft accounts.
 
 You only need the provider(s) you use: without a client ID and secret, that sign-in button is hidden.
-The step-by-step guide is in [Getting started](https://rushabh31.github.io/tandem.ai/getting-started.html).
+The step-by-step guide is in [Getting started](https://rushabh.info/tandem.ai/docs/getting-started/).
 
 ## Configuration
 
@@ -122,7 +140,7 @@ Settings come from environment variables (`.env`). Generated secrets are files i
 | `RATE_LIMIT_AUTH`, `RATE_LIMIT_API` | `10`, `300` | Requests per minute: per IP on `/auth`, per session on `/api`. |
 
 Details, including the generated secret files, are in the
-[configuration reference](https://rushabh31.github.io/tandem.ai/configuration.html).
+[configuration reference](https://rushabh.info/tandem.ai/docs/configuration/).
 
 ## Development
 
@@ -143,7 +161,7 @@ npm test                                                # node:test, in-memory S
   (`server/scripts/ui-smoke.mjs`, `tools/smoke.mjs`) need `jsdom` installed outside the repo; see the comments at
   the top of each script. The smoke scripts create tasks, so never point them at real data.
 
-See [Development](https://rushabh31.github.io/tandem.ai/development.html) for more.
+See [Development](https://rushabh.info/tandem.ai/docs/reference/development/) for more.
 
 ## Security
 
@@ -158,7 +176,7 @@ See [Development](https://rushabh31.github.io/tandem.ai/development.html) for mo
 - `data/` (encrypted tokens) and `secrets/` (the key) are sensitive. Back them up together and keep them private.
   Never commit `.env`, `data/` or `secrets/`.
 
-More in the [security model](https://rushabh31.github.io/tandem.ai/security.html).
+More in the [security model](https://rushabh.info/tandem.ai/docs/operations/security/).
 
 ## Project layout
 
@@ -173,5 +191,7 @@ server/
   test/              node:test suite (fake calendar, fake AI, fake push; no network)
   scripts/           init-secrets.mjs, http-smoke.mjs, ui-smoke.mjs
 tools/               parser tests, frontend mock API and stub-DOM smoke test (not shipped in the image)
-docs/                documentation site (GitHub Pages, served from /docs)
+apps/docs/           documentation site (Fumadocs on Next.js, published to GitHub Pages by .github/workflows/docs-pages.yml)
+assets/              logo, animated banners and screenshots
+deploy/              Portainer stack
 ```
