@@ -15,7 +15,7 @@ import { createMock } from './mock-api.mjs';
 const here = dirname(fileURLToPath(import.meta.url));
 const web = join(here, '..', 'web');
 const scenario = process.argv[2] || 'all';
-const SCENARIOS = ['signin', 'autherr', 'app', 'deeplink', 'aioff', 'reauth', 'conflict', 'quickadd', 'partner', 'sse', 'offline', 'balance', 'schedule'];
+const SCENARIOS = ['signin', 'autherr', 'app', 'deeplink', 'aioff', 'reauth', 'conflict', 'quickadd', 'partner', 'sse', 'offline', 'balance', 'schedule', 'family'];
 
 if (scenario === 'all') {
   let failed = 0;
@@ -39,7 +39,7 @@ process.on('uncaughtException', (e) => errors.push('uncaughtException: ' + (e &&
 
 const mockOpts = {
   signin: { signedIn: false }, autherr: { signedIn: false }, aioff: { ai: false }, reauth: { reauth: true },
-  partner: { as: 2, balance: true }, app: { balance: true }, balance: { balance: true, lopsided: true },
+  partner: { as: 2, balance: true }, app: { balance: true }, balance: { balance: true, lopsided: true }, family: { members: 5 },
 }[scenario] || {};
 const mock = createMock(mockOpts);
 const startPath = { autherr: '/?auth_error=private', deeplink: '/t/' + mock.tasks[3].id }[scenario] || '/';
@@ -123,7 +123,7 @@ try {
   if (scenario === 'signin' || scenario === 'autherr') {
     expect(/Google/.test(text('#shell')) && /Microsoft/.test(text('#shell')), 'sign-in shows both providers');
     expect($('a[href="/auth/google/start"]') && $('a[href="/auth/microsoft/start"]'), 'provider links');
-    expect($('a[href="/auth/dev?as=1"]'), 'dev link shown when devLogin');
+    expect($('a[href="/auth/dev?as=1"]') && /sign in as Alex/.test(text('#shell')), 'dev links come from config.devMembers');
     if (scenario === 'autherr') {
       expect(/private/i.test(text('#shell')), 'private auth error copy');
       expect(!/auth_error/.test(w.location.search), 'auth_error removed from URL');
@@ -143,7 +143,7 @@ try {
       checkMarkup(v);
       const shellTxt = text('#shell');
       if (process.env.DUMP) console.log('\n== ' + v + ' ==\n' + shellTxt);
-      if (v === 'house') expect(/Either of us/.test(shellTxt) && /Sam/.test(shellTxt), 'household columns');
+      if (v === 'house') expect(/Anyone/.test(shellTxt) && /Sam/.test(shellTxt) && !/Either/.test(shellTxt), 'household columns');
       if (v === 'week') { expect($$('.wk-d').length === 7, 'week strip has 7 days'); expect($$('.track .busy').length > 0, 'busy blocks drawn'); expect(!$('.busy[data-l]') || $('.busy').style.left !== '', 'geometry applied via CSSOM'); }
       if (v === 'ask') {
         type('#askin', 'what is on today?');
@@ -360,6 +360,99 @@ try {
     // Wide layout CSS is media-query based; the day picker still works.
     click('[data-act="wday"][data-v="3"]'); await sleep(40);
     expect($('[data-act="wday"][data-v="3"]').getAttribute('aria-pressed') === 'true', 'day picker selects');
+  }
+
+  if (scenario === 'family') {
+    const byTitle = (t) => mock.tasks.find((x) => x.title === t);
+    const lawn = byTitle('Mow the lawn');
+    const bake = byTitle('Bake for the fair');
+    const plants = byTitle('Water plants');
+    checkMarkup('today-family');
+    expect($$('[data-act="tfilter"]').length === 2, 'Today has the Mine / Everyone filter with 5 people');
+    expect($('[data-act="tfilter"][data-v="mine"]').getAttribute('aria-pressed') === 'true', 'Mine is the default with 5 people');
+    expect(!$('[data-row="' + lawn.id + '"]'), 'Mine hides a task for Jordan');
+    expect($('[data-row="' + plants.id + '"]'), 'Mine keeps a task open to anyone');
+    click('[data-act="tfilter"][data-v="all"]'); await sleep(40);
+    expect($('[data-row="' + lawn.id + '"]'), 'Everyone shows all tasks');
+    expect(w.localStorage.getItem('tandem.todayFilter') === 'all', 'filter kept on the device');
+    // Household: chip row with me, Anyone, then the others; group task in the Anyone column.
+    await go('house');
+    const hs = $$('.hseg [data-act="hseg"]').map((b) => b.textContent.replace(/\s+/g, ' ').trim());
+    expect(hs.length === 6 && /Me/.test(hs[0]) && /Anyone/.test(hs[1]), 'household chips: ' + hs.join(' | '));
+    expect($('.hcols [data-row="' + bake.id + '"] .avg'), 'group task shows its group');
+    expect($('[data-act="take"][data-id="' + bake.id + '"]'), 'I can take a group task I am in');
+    expect($$('.meter i').length === 5 && $$('.mlegend > span').length === 5, 'balance bar and legend for every member: ' + $$('.meter i').length + '/' + $$('.mlegend > span').length);
+    // Week: one compact lane per person.
+    await go('week');
+    expect($$('.lane').length === 5 && $('.lanes.compact'), 'five compact lanes');
+    // Detail: narrow "anyone" to a group, then take turns.
+    await go('today');
+    click('[data-act="open"][data-id="' + plants.id + '"]'); await sleep(80);
+    checkMarkup('detail-picker');
+    expect($$('.sheet [data-act="wmode"]').length === 3, 'who picker has three modes');
+    const patches = () => mock.calls.filter((c) => c.method === 'PATCH' && c.path === '/api/tasks/' + plants.id);
+    click('.sheet [data-act="wpick"][data-v="m_s"]'); await sleep(60);
+    expect(patches().length === 0 && /at least two/.test(text('.sheet')), 'one person in a group waits, no PATCH');
+    click('.sheet [data-act="wpick"][data-v="m_jordan"]'); await sleep(80);
+    const p1 = patches()[0];
+    expect(p1 && p1.body.who === 'either' && JSON.stringify(p1.body.memberIds) === '["m_s","m_jordan"]', 'group PATCH: ' + JSON.stringify(p1 && p1.body));
+    expect(/Sam or Jordan/.test(text('.sheet')), 'group caption names the group');
+    click('.sheet [data-act="wmode"][data-v="turns"]'); await sleep(80);
+    const p2 = patches()[1];
+    expect(p2 && p2.body.who === 'turns' && p2.body.memberIds.length === 5, 'turns PATCH with everyone: ' + JSON.stringify(p2 && p2.body));
+    click('.sheet [data-act="wpick"][data-v="m_riley"]'); await sleep(80);
+    const p3 = patches()[2];
+    expect(p3 && p3.body.memberIds.length === 4 && !p3.body.memberIds.includes('m_riley'), 'turns rota shrinks: ' + JSON.stringify(p3 && p3.body));
+    expect($('#wthis') && /Then /.test(text('.sheet')), 'this time picker and order');
+    key('Escape'); await sleep(40);
+    // Row menu: chip grid.
+    click('[data-act="menu"][data-id="' + lawn.id + '"]'); await sleep(40);
+    expect($$('.sheet [data-act="assign"]').length === 5, 'give-to chips for 4 others plus Anyone');
+    checkMarkup('menu-family');
+    key('Escape'); await sleep(40);
+    // Quick add with a group.
+    click('[data-act="quick"]'); await sleep(40);
+    type('#qin', 'bake cookies alex or sam');
+    await sleep(40);
+    expect(/Alex or Sam/.test(text('.sheet.quick')), 'quick add shows the group: ' + text('.sheet.quick'));
+    click('[data-act="qchip"][data-v="who"]'); await sleep(30);
+    expect($('.sheet [data-act="wmode"][data-v="either"][aria-pressed="true"]'), 'quick add who editor uses the picker');
+    checkMarkup('quick-picker');
+    click('[data-act="qadd"]'); await sleep(150);
+    const post = mock.calls.filter((c) => c.method === 'POST' && c.path === '/api/tasks').pop();
+    expect(post && post.body.who === 'either' && JSON.stringify(post.body.memberIds) === '["m_a","m_s"]', 'POST with memberIds: ' + JSON.stringify(post && post.body));
+    // Settings: members, add, edit, take out.
+    click('[data-act="go"][data-v="settings"]'); await sleep(80);
+    checkMarkup('settings-family');
+    expect(/Invited\. Has not signed in yet\./.test(text('#shell')), 'invited member text');
+    expect(/Admin/.test(text('#shell')), 'admin pill');
+    expect(/Someone finished something/.test(text('#shell')), 'notification label');
+    click('[data-act="addmember"]'); await sleep(60);
+    checkMarkup('add-member');
+    type('#aname', 'Morgan');
+    type('#aemail', 'morgan@example.com');
+    click('[data-act="maddsave"]'); await sleep(120);
+    const addc = mock.calls.find((c) => c.method === 'POST' && c.path === '/api/members');
+    expect(addc && addc.body.name === 'Morgan' && addc.body.email === 'morgan@example.com', 'add member POST: ' + JSON.stringify(addc && addc.body));
+    expect(/Morgan can now sign in/.test(text('#snack')) && /Copy link/.test(text('#snack')), 'add snack: ' + text('#snack'));
+    click('[data-act="editmember"][data-id="m_s"]'); await sleep(60);
+    checkMarkup('edit-member');
+    expect($$('.sheet .swatch').length === 12 && $$('.sheet .swatch[aria-disabled="true"]').length === 5, 'twelve looks, the others taken');
+    click('.sheet [data-act="mlook"][data-v="7"]'); await sleep(30);
+    click('[data-act="msave"]'); await sleep(120);
+    const ed = mock.calls.find((c) => c.method === 'PATCH' && c.path === '/api/members/m_s');
+    expect(ed && ed.body.color === 7 && Object.keys(ed.body).length === 1, 'edit PATCH: ' + JSON.stringify(ed && ed.body));
+    click('[data-act="editmember"][data-id="m_jordan"]'); await sleep(60);
+    click('.sheet [data-act="mremove"]'); await sleep(60);
+    checkMarkup('remove-member');
+    expect(/Remove Jordan/.test(text('.sheet')) && /signed out/.test(text('.sheet')), 'remove confirmation');
+    const sel = $('.sheet [data-ch="mreassign"]');
+    sel.value = 'm_s'; sel.dispatchEvent(new w.Event('change', { bubbles: true }));
+    click('[data-act="mremoveyes"]'); await sleep(150);
+    const rmc = mock.calls.find((c) => c.path === '/api/members/m_jordan/remove');
+    expect(rmc && rmc.body.reassignTo === 'm_s', 'remove POST: ' + JSON.stringify(rmc && rmc.body));
+    expect(/Jordan is no longer in the household/.test(text('#snack')), 'remove snack: ' + text('#snack'));
+    expect(!/Jordan/.test(text('#shell')), 'Jordan gone from settings');
   }
 
   if (scenario === 'sse') {

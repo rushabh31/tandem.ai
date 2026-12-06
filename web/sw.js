@@ -3,7 +3,7 @@
  * Never touches /api/ or /auth/ (always straight to the network, never cached).
  * Bump VERSION whenever any shell file changes.
  */
-const VERSION = 'tandem-v2';
+const VERSION = 'tandem-v3';
 const SHELL = [
   '/',
   '/app.css',

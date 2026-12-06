@@ -1,7 +1,7 @@
 {
   "name": "Tandem",
   "short_name": "Tandem",
-  "description": "Household tasks for the two of you.",
+  "description": "Household tasks for everyone at home.",
   "id": "/",
   "start_url": "/",
   "scope": "/",

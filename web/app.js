@@ -158,20 +158,70 @@ const S = {
 
 const memberById = (id) => S.members.find((m) => m.id === id) || null;
 const sortedMembers = () => S.members.slice().sort((a, b) => (a.slot || 0) - (b.slot || 0));
-const cls = (m) => (!m ? 'E' : (m.slot || 1) % 2 === 0 ? 'K' : 'R');
+const cls = (m) => (!m ? 'any' : 'c' + (m.color || 1) + ' s' + ((((m.color || 1) - 1) % 4) + 1));
 const others = (id) => sortedMembers().filter((m) => m.id !== id);
+/** Me first, then member order. */
+const meFirst = () => { const ms = sortedMembers(); return ms.filter((m) => m.isMe).concat(ms.filter((m) => !m.isMe)); };
 const aiOn = () => !!S.ai && S.settings.aiEnabled !== false && !S.offline;
+const isAdmin = () => !!(S.me && S.me.role === 'admin');
 const nyNow = () => zoned(new Date());
 
 function av(m, extra, turn) {
   const txt = m ? m.initial || String(m.name || '?').charAt(0) : 'Any';
-  return '<span class="av ' + cls(m) + (extra ? ' ' + extra : '') + '" aria-hidden="true">' + esc(txt) +
+  const two = m && txt.length > 1 ? ' two' : '';
+  return '<span class="av ' + cls(m) + two + (extra ? ' ' + extra : '') + '" aria-hidden="true">' + esc(txt) +
     (turn ? '<span class="turn">' + ic('repeat', 10, 2.4) + '</span>' : '') + '</span>';
 }
+/** Up to three small overlapping avatars; with four or more, two and a "+n". */
+function avGroup(ms, extra) {
+  const show = ms.length > 3 ? ms.slice(0, 2) : ms;
+  return '<span class="avg" aria-hidden="true">' + show.map((m) => av(m, extra || 'sm')).join('') +
+    (ms.length > 3 ? '<span class="more">+' + (ms.length - 2) + '</span>' : '') + '</span>';
+}
+/** "Alex or Sam", "Alex, Sam or Jordan", "Alex, Sam or 3 others" (same wording as the server). */
+function audienceLabel(names) {
+  if (!names || !names.length) return 'anyone';
+  if (names.length === 1) return names[0];
+  if (names.length === 2) return names[0] + ' or ' + names[1];
+  if (names.length === 3) return names[0] + ', ' + names[1] + ' or ' + names[2];
+  return names[0] + ', ' + names[1] + ' or ' + (names.length - 2) + ' others';
+}
+/** "Alex's and Sam's", "Alex's, Sam's and Jordan's". */
+function possessives(ms) {
+  const p = ms.map((m) => m.name + "'s");
+  return p.length < 2 ? p.join('') : p.slice(0, -1).join(', ') + ' and ' + p[p.length - 1];
+}
+/** The group of an "anyone" task, or null when it is open to the whole household. */
+function groupOf(t) {
+  if (!t || t.who !== 'either' || !t.memberIds || !t.memberIds.length) return null;
+  const g = t.memberIds.map(memberById).filter(Boolean);
+  return g.length >= 2 && g.length < S.members.length ? g : null;
+}
+/** Member ids the task is for right now (DESIGN 3.2). */
+function audienceIds(t) {
+  if (t.who === 'either') { const g = groupOf(t); return g ? g.map((m) => m.id) : S.members.map((m) => m.id); }
+  return t.assigneeId && memberById(t.assigneeId) ? [t.assigneeId] : [];
+}
+const forMe = (t) => audienceIds(t).includes(S.me.id);
+/** The order of a turns task (always a list), limited to people still here. */
+function rotaOf(t) {
+  const ids = (t.memberIds && t.memberIds.length ? t.memberIds : sortedMembers().map((m) => m.id)).filter((id) => memberById(id));
+  return ids;
+}
+function nextTurn(t) {
+  const r = rotaOf(t);
+  if (r.length < 2) return null;
+  const i = r.indexOf(t.assigneeId);
+  return memberById(r[(i + 1) % r.length]);
+}
 const effMember = (t) => (t.who === 'either' ? null : memberById(t.assigneeId));
-const taskAv = (t, extra) => av(effMember(t), extra, t.who === 'turns');
+function taskAv(t, extra) {
+  const g = groupOf(t);
+  if (g) return avGroup(g);
+  return av(effMember(t), extra, t.who === 'turns');
+}
 function whoName(t) {
-  if (t.who === 'either') return 'Either of us';
+  if (t.who === 'either') { const g = groupOf(t); return g ? audienceLabel(g.map((m) => m.name)) : 'Anyone'; }
   const m = effMember(t);
   const n = m ? m.name : 'Someone';
   return t.who === 'turns' ? n + ' (taking turns)' : n;
@@ -183,7 +233,11 @@ function calWhere(m) {
 /** ' It is on Sam's Outlook calendar now.' when the task is on a calendar. */
 function calNote(t, now = true) {
   if (!t || !t.calendar || !t.calendar.on || !t.dueDate) return '';
-  if (t.who === 'either') return ' It is on both calendars.';
+  if (t.who === 'either') {
+    if (S.members.length < 2) return '';
+    const g = groupOf(t);
+    return g ? ' It is on ' + possessives(g) + ' calendars.' : " It is on everyone's calendars.";
+  }
   const m = effMember(t);
   if (!m || !m.calendar || m.calendar.status !== 'ok') return '';
   return ' It is on ' + calWhere(m) + (now ? ' now.' : '.');
@@ -728,21 +782,24 @@ function skeletonList(n = 5) {
 function balanceCard() {
   const b = balanceCounts();
   const ms = sortedMembers();
+  const n = (m) => b.c.get(m.id) || 0;
   let cap;
   if (ms.length < 2) cap = 'Everything is with you for now.';
   else if (b.gap <= 1) cap = 'Nicely balanced this week.';
-  else {
-    const most = ms.reduce((a, m) => (b.c.get(m.id) > b.c.get(a.id) ? m : a), ms[0]);
+  else if (ms.length === 2) {
+    const most = ms.reduce((a, m) => (n(m) > n(a) ? m : a), ms[0]);
     cap = (most.isMe ? 'You have ' : most.name + ' has ') + b.gap + ' more this week.';
+  } else {
+    const most = ms.reduce((a, m) => (n(m) > n(a) ? m : a), ms[0]);
+    const few = ms.reduce((a, m) => (n(m) < n(a) ? m : a), ms[0]);
+    cap = (most.isMe ? 'You have' : most.name + ' has') + ' the most this week (' + n(most) + '). ' +
+      (few.isMe ? 'You have' : few.name + ' has') + ' the fewest (' + n(few) + ').';
   }
-  if (b.either) cap += ' ' + b.either + ' more ' + (b.either === 1 ? 'is' : 'are') + ' open to either of you.';
-  const label = ms.map((m) => m.name + ' has ' + b.c.get(m.id) + (b.c.get(m.id) === 1 ? ' task.' : ' tasks.')).join(' ');
-  const left = ms[0];
-  const right = ms[1];
-  const head = '<div class="meter-l"><span>' + av(left, 'sm') + esc(left.name) + ' ' + b.c.get(left.id) + '</span>' +
-    (right ? '<span>' + esc(right.name) + ' ' + b.c.get(right.id) + av(right, 'sm') + '</span>' : '') + '</div>';
-  const bars = ms.map((m) => '<i class="' + cls(m) + '" data-g="' + Math.max(b.c.get(m.id), 0.3) + '"></i>').join('');
-  return '<div class="card pad">' + head + '<div class="meter" role="img" aria-label="' + esc(label) + '">' + bars + '</div><p class="cap">' + esc(cap) + '</p></div>';
+  if (b.either && ms.length > 1) cap += ' ' + b.either + ' more ' + (b.either === 1 ? 'is' : 'are') + ' open to anyone.';
+  const label = ms.map((m) => m.name + ' has ' + n(m) + (n(m) === 1 ? ' task.' : ' tasks.')).join(' ');
+  const bars = ms.map((m) => '<i class="' + cls(m) + '" data-g="' + Math.max(n(m), 0.3) + '"></i>').join('');
+  const legend = '<div class="mlegend" aria-hidden="true">' + ms.map((m) => '<span>' + av(m, 'sm') + esc(m.isMe ? m.name + ' (you)' : m.name) + ' ' + n(m) + '</span>').join('') + '</div>';
+  return '<div class="card pad"><div class="meter" role="img" aria-label="' + esc(label) + '">' + bars + '</div>' + legend + '<p class="cap">' + esc(cap) + '</p></div>';
 }
 
 function balanceSuggestion() {
@@ -759,14 +816,14 @@ function suggestCard() {
   const s = balanceSuggestion();
   if (!s) return '';
   const to = memberById(s.it.to);
-  const toName = s.it.toName || (to ? to.name : 'your partner');
+  const toName = s.it.toName || (to ? to.name : 'them');
   const summary = s.p.summary ? esc(s.p.summary) + ' ' : '';
   return '<div class="ai"><div class="ai-h">' + ic('spark', 14) + 'Suggestion</div><p>' + summary + 'Move <b>' + esc(s.t.title) + '</b> to ' + esc(toName) + '?</p>' +
     (s.it.reason ? '<p class="cap">' + esc(s.it.reason) + '</p>' : '') +
     '<div class="acts"><button class="btn pri sm" data-act="sugyes">Move it</button><button class="btn ghost sm" data-act="sugno">Not now</button></div></div>';
 }
 
-/* ----- times both are free (from /api/week slots) ----- */
+/* ----- free times (from /api/week slots) ----- */
 function unscheduled() {
   const end = weekEnd();
   return openTasks().filter((t) => !t._tmp && !t.dueTime && (!t.dueDate || t.dueDate <= end)).sort(byDue);
@@ -784,9 +841,18 @@ function freeSlots() {
     if (a.date < now.date) continue;
     const orig = [start, end];
     if (a.date === now.date) start = Math.max(start, Math.ceil((nowMin + 15) / 30) * 30);
-    if (end - start >= 15) out.push({ date: a.date, start, end, orig });
+    const ids = Array.isArray(s.memberIds) ? s.memberIds : S.members.map((m) => m.id);
+    if (end - start >= 15) out.push({ date: a.date, start, end, orig, ids });
   }
   return out.sort((x, y) => (x.date + hm(Math.floor(x.start / 60), x.start % 60)).localeCompare(y.date + hm(Math.floor(y.start / 60), y.start % 60)));
+}
+/** Who is free in a slot, as a sentence start: "You are", "Sam is", "Everyone is", "Alex and Sam are". */
+function freeWho(ids) {
+  const ms = sortedMembers().filter((m) => ids.includes(m.id));
+  if (S.members.length > 1 && ms.length >= S.members.length) return 'Everyone is';
+  if (ms.length === 1) return ms[0].isMe ? 'You are' : ms[0].name + ' is';
+  const names = ms.map((m) => (m.isMe ? 'you' : m.name));
+  return names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] + ' are';
 }
 function suggestions() {
   if (!aiOn()) return [];
@@ -795,13 +861,18 @@ function suggestions() {
   for (const t of unscheduled()) {
     const need = Math.max(15, t.durationMin || 30);
     const pref = t.dueDate && t.dueDate >= S.today ? t.dueDate : null;
-    const pick = (pref && free.find((s) => s.date === pref && s.end - s.start >= need)) || free.find((s) => s.end - s.start >= need && (!pref || s.date >= S.today));
+    const aud = audienceIds(t);
+    if (!aud.length) continue;
+    const fits = (s) => s.end - s.start >= need && (t.who === 'either' ? aud.some((id) => s.ids.includes(id)) : s.ids.includes(aud[0]));
+    const pick = (pref && free.find((s) => s.date === pref && fits(s))) || free.find((s) => fits(s) && (!pref || s.date >= S.today));
     if (!pick) continue;
     const start = pick.start;
     pick.start += need;
     const span = hoursLabel(pick.orig[0] / 60) + ' to ' + hoursLabel(pick.orig[1] / 60);
+    const all = S.members.length > 1 && pick.ids.length >= S.members.length;
+    const who = all ? pick.ids : t.who === 'either' ? pick.ids.filter((id) => aud.includes(id)) : [aud[0]];
     out.push({ task: t, dueDate: pick.date, dueTime: hm(Math.floor(start / 60), start % 60), durationMin: need,
-      reason: S.members.length > 1 ? 'You are both free from ' + span + '.' : 'You are free from ' + span + '.' });
+      reason: freeWho(who) + ' free from ' + span + '.' });
   }
   return out;
 }
@@ -826,10 +897,17 @@ const EXAMPLES = () => {
   return [
     'trash out every tue 8pm ' + (other ? other.name.toLowerCase() : 'me'),
     'change hvac filter every 3 months ' + me,
-    'costco run sat morning either',
+    'costco run sat morning anyone',
   ];
 };
 
+/** Today's Mine / Everyone filter: shown with three or more people, kept on this device. */
+function todayFilter() {
+  if (S.members.length < 3) return 'all';
+  let v = null;
+  try { v = localStorage.getItem('tandem.todayFilter'); } catch (e) { /* private mode */ }
+  return v === 'all' ? 'all' : 'mine';
+}
 function vToday() {
   const head = '<div class="hd"><div><div class="eyebrow">' + esc(fmtLong(S.today)) + '</div><h1>' + greeting() + ', ' + esc(S.me.name) + '</h1></div>' +
     '<button class="iconbtn phone-only" data-act="go" data-v="settings" aria-label="Settings">' + av(S.me, 'lg') + '</button></div>';
@@ -837,11 +915,13 @@ function vToday() {
     if (S.loadError) return '<div class="wrap">' + head + '<div class="card empty">' + ic('alert', 36, 1.6) + '<b>Could not load your tasks.</b>Check the connection and try again.<div class="acts"><button class="btn sec" data-act="retrytasks">Try again</button></div></div></div>';
     return '<div class="wrap">' + head + '<p class="cap note">Getting your tasks. One moment.</p>' + skeletonList() + '</div>';
   }
-  const o = openTasks().sort(byDue);
+  const filt = todayFilter();
+  const keep = (t) => filt !== 'mine' || forMe(t) || (t.done && t.completedBy === S.me.id);
+  const o = openTasks().filter(keep).sort(byDue);
   const over = o.filter((t) => t.dueDate && t.dueDate < S.today);
   const td = o.filter((t) => t.dueDate === S.today);
   const up = o.filter((t) => !t.dueDate || t.dueDate > S.today);
-  const done = S.tasks.filter((t) => t.done && t.completedAt && zoned(t.completedAt).date === S.today)
+  const done = S.tasks.filter((t) => t.done && keep(t) && t.completedAt && zoned(t.completedAt).date === S.today)
     .sort((a, b) => String(b.completedAt).localeCompare(String(a.completedAt)));
   let h = head;
   if (aiOn() && S.digest) {
@@ -852,6 +932,10 @@ function vToday() {
     h += '<div class="card pad try">' + '<span class="lbl">Add your first task. For example</span>' +
       EXAMPLES().map((e, i) => '<button data-act="qex" data-v="' + i + '">' + ic('plus', 16) + esc(e) + '</button>').join('') + '</div>';
     return '<div class="wrap">' + h + '</div>';
+  }
+  if (S.members.length >= 3) {
+    h += '<div class="seg tfilter" role="group" aria-label="Show tasks">' + [['mine', 'Mine'], ['all', 'Everyone']].map((f) =>
+      '<button data-act="tfilter" data-v="' + f[0] + '" aria-pressed="' + (filt === f[0]) + '">' + f[1] + '</button>').join('') + '</div>';
   }
   if (over.length) h += '<h2 class="over">' + ic('alert', 14) + 'Overdue <span class="n">' + over.length + '</span></h2>' + list(over);
   h += '<h2>Today <span class="n">' + td.length + '</span></h2>';
@@ -866,19 +950,25 @@ function vToday() {
 
 function vHouse() {
   const b = balanceCounts();
-  const keys = sortedMembers().map((m) => ({ key: m.id, m, name: m.name, count: b.c.get(m.id) })).concat([{ key: 'either', m: null, name: 'Either', count: b.either }]);
-  const seg = '<div class="seg hseg" role="group" aria-label="Whose tasks">' + keys.map((k) =>
-    '<button data-act="hseg" data-v="' + esc(k.key) + '" aria-pressed="' + (S.hseg === k.key) + '">' + av(k.m, 'sm') + '<span class="lbltx">' + esc(k.name) + '</span> ' + k.count + '</button>').join('') + '</div>';
+  const people = meFirst().map((m) => ({ key: m.id, m, name: m.isMe ? 'Me' : m.name, title: m.name, count: b.c.get(m.id) || 0 }));
+  const keys = S.members.length > 1 ? [people[0], { key: 'either', m: null, name: 'Anyone', title: 'Anyone', count: b.either }].concat(people.slice(1)) : people;
+  const seg = '<div class="hseg" role="group" aria-label="Whose tasks">' + keys.map((k) =>
+    '<button data-act="hseg" data-v="' + esc(k.key) + '" aria-pressed="' + (S.hseg === k.key) + '">' + av(k.m, 'sm') + '<span class="lbltx">' + esc(k.name) + '</span> <span class="n">' + k.count + '</span></button>').join('') + '</div>';
+  const many = S.members.length > 4;
+  const quiet = [];
   const cols = keys.map((k) => {
     const ts = weekOf(k.key);
     const either = k.key === 'either';
-    const body = ts.length ? list(ts, { take: either }) :
-      '<div class="card empty sm"><b>' + (either ? 'Nothing in the shared pile.' : k.m.isMe ? 'Nothing for you this week.' : 'Nothing for ' + esc(k.name) + ' this week.') + '</b>' + (either ? 'Tasks for either of you show up here.' : 'A quiet week. Lucky.') + '</div>';
-    return '<section class="' + (S.hseg === k.key ? 'on' : '') + '" aria-label="' + esc(either ? 'Either of us' : k.name) + '"><h3>' + av(k.m) + esc(either ? 'Either of us' : k.name) + ' <span class="cap">' + k.count + ' this week</span></h3>' + body +
+    const isQuiet = many && !either && !ts.length && !k.m.isMe;
+    if (isQuiet) quiet.push(k.title);
+    const body = ts.length ? '<div class="list">' + ts.map((t) => row(t, { take: either && forMe(t) })).join('') + '</div>' :
+      '<div class="card empty sm"><b>' + (either ? 'Nothing in the shared pile.' : k.m.isMe ? 'Nothing for you this week.' : 'Nothing for ' + esc(k.title) + ' this week.') + '</b>' + (either ? 'Tasks open to anyone show up here.' : 'A quiet week. Lucky.') + '</div>';
+    return '<section class="' + (S.hseg === k.key ? 'on' : '') + (isQuiet ? ' quiet' : '') + '" aria-label="' + esc(k.title) + '"><h3>' + av(k.m) + esc(k.title) + ' <span class="cap">' + k.count + ' this week</span></h3>' + body +
       (either && ts.length ? '<p class="cap note">Whoever gets to it first. Tap "I\'ll take it" to claim one.</p>' : '') + '</section>';
   }).join('');
+  const nothing = quiet.length ? '<p class="cap nothing">Nothing this week: ' + esc(quiet.join(', ')) + '.</p>' : '';
   return '<div class="wrap"><div class="hd"><div><div class="eyebrow">' + esc(fmtMonthDay(S.today) + ' to ' + fmtMonthDay(weekEnd())) + '</div><h1>Household</h1></div></div>' +
-    (S.loaded ? '<div class="stack two">' + balanceCard() + suggestCard() + '</div>' + seg + '<div class="hcols">' + cols + '</div>' : skeletonList()) + '</div>';
+    (S.loaded ? '<div class="stack two">' + balanceCard() + suggestCard() + '</div>' + seg + '<div class="hcols">' + cols + '</div>' + nothing : skeletonList()) + '</div>';
 }
 
 const pct = (h) => Math.max(0, Math.min(100, ((h - 7) / 15) * 100));
@@ -916,32 +1006,35 @@ function vWeek() {
     const p = parts(d);
     strip += '<button class="wk-d' + (i === 0 ? ' today' : '') + '" data-act="wday" data-v="' + i + '" aria-pressed="' + (S.wday === i) + '" aria-label="' + DOWF[new Date(Date.UTC(p.y, p.m - 1, p.d)).getUTCDay()] + ', ' + MONF[p.m - 1] + ' ' + p.d + '. ' + ts.length + (ts.length === 1 ? ' task' : ' tasks') + '">' +
       '<span class="top"><small>' + DOW[new Date(Date.UTC(p.y, p.m - 1, p.d)).getUTCDay()] + '</small> <b>' + p.d + '</b></span>' +
-      '<span class="dots">' + ts.slice(0, 4).map((t) => '<i class="' + cls(effMember(t)) + '"></i>').join('') + '</span>' +
-      '<span class="wk-more">' + ts.map((t) => '<span class="chip-t ' + cls(effMember(t)) + '">' + (t.dueTime ? time12Short(t.dueTime) + ' ' : '') + esc(t.title) + '</span>').join('') + '</span></button>';
+      '<span class="dots">' + ts.slice(0, 4).map((t) => '<i class="' + cls(effMember(t)) + '"></i>').join('') + (ts.length > 4 ? '<i class="plus">+' + (ts.length - 4) + '</i>' : '') + '</span>' +
+      '<span class="wk-more">' + ts.map((t) => {
+        const m = effMember(t);
+        return '<span class="chip-t ' + cls(m) + '" title="' + esc(whoName(t)) + '">' + (m ? '<b class="ini" aria-hidden="true">' + esc(m.initial || m.name.charAt(0)) + '</b>' : '') + (t.dueTime ? time12Short(t.dueTime) + ' ' : '') + esc(t.title) + '</span>';
+      }).join('') + '</span></button>';
   });
   strip += '</div>';
   const day = days[S.wday] || S.today;
   const dts = o.filter((t) => t.dueDate === day).sort(byDue);
   const sugg = suggestions();
-  const lanes = sortedMembers().map((m) => {
+  const compact = S.members.length >= 5;
+  const lanes = meFirst().map((m) => {
     const busy = busyFor(m.id, day);
     const b = busy.map((x) => '<span class="busy" data-l="' + r1(pct(x[0])) + '" data-w="' + r1(pct(x[1]) - pct(x[0])) + '">Busy</span>').join('');
-    const marks = dts.filter((t) => t.dueTime && (t.who === 'either' || t.assigneeId === m.id)).map((t) => {
+    const marks = dts.filter((t) => t.dueTime && audienceIds(t).includes(m.id)).map((t) => {
       const h = toHours(t.dueTime);
       return '<span class="mark ' + cls(t.who === 'either' ? null : m) + '" data-l="' + r1(pct(h)) + '" data-w="' + r1(pct(h + (t.durationMin || 45) / 60) - pct(h)) + '" title="' + esc(t.title) + '"></span>';
     }).join('');
-    const sg = sugg.filter((s) => s.dueDate === day && (s.task.who === 'either' || s.task.assigneeId === m.id)).map((s) => {
+    const sg = sugg.filter((s) => s.dueDate === day && audienceIds(s.task).includes(m.id)).map((s) => {
       const h = toHours(s.dueTime);
       return '<span class="mark sug" data-l="' + r1(pct(h)) + '" data-w="' + r1(pct(h + s.durationMin / 60) - pct(h)) + '" title="Suggested: ' + esc(s.task.title) + '"></span>';
     }).join('');
     const hasCal = m.calendar && m.calendar.status !== 'none';
     const summary = !hasCal ? 'no calendar connected' : busy.length ? 'busy ' + busy.map((x) => hoursLabel(x[0] % 24) + ' to ' + (x[1] >= 24 ? 'midnight' : hoursLabel(x[1]))).join(' and ') : 'free all day';
-    return '<div class="lane">' + av(m) + '<div class="track" role="img" aria-label="' + esc(m.name + ': ' + summary) + '">' + b + marks + sg + '</div></div>';
+    return '<div class="lane">' + av(m, compact ? 'sm' : '') + '<div class="track" role="img" aria-label="' + esc(m.name + ': ' + summary) + '">' + b + marks + sg + '</div></div>';
   }).join('');
-  const legendTask = sortedMembers().map((m) => '<i class="lg-' + cls(m) + '"></i>').join('');
-  const tl = '<div class="card tl"><div class="lanes">' + lanes + '<div class="axis" aria-hidden="true"><span>7a</span><span>10</span><span>1p</span><span>4</span><span>7</span><span>10</span></div>' +
+  const tl = '<div class="card tl"><div class="lanes' + (compact ? ' compact' : '') + '">' + lanes + '<div class="axis" aria-hidden="true"><span>7a</span><span>10</span><span>1p</span><span>4</span><span>7</span><span>10</span></div>' +
     (S.weekLoading && !S.week ? '<p class="cap">Checking calendars. One moment.</p>' : S.week && S.week.failed ? '<p class="cap">Could not read the calendars right now.</p>' : '') + '</div>' +
-    '<div class="legend"><span><i class="lg-busy"></i>Busy (details stay private)</span><span>' + legendTask + 'Task</span>' + (aiOn() ? '<span><i class="lg-sug"></i>Suggested slot</span>' : '') + '</div></div>';
+    '<div class="legend"><span><i class="lg-busy"></i>Busy (details stay private)</span><span><i class="lg-task"></i>Task</span>' + (aiOn() ? '<span><i class="lg-sug"></i>Suggested slot</span>' : '') + '</div></div>';
   const dl = '<h2>' + (day === S.today ? 'Today' : esc(fmtShort(day))) + ' <span class="n">' + dts.length + '</span></h2>' +
     (dts.length ? list(dts) : '<div class="card empty sm"><b>Nothing planned.</b>A free day. Keep it that way, or press plus.</div>');
   let ns = '';
@@ -950,8 +1043,8 @@ function vWeek() {
     if (u.length || S.weekPlan) {
       ns = '<h2>' + ic('spark', 14) + 'Needs a time <span class="n">' + u.length + '</span></h2>';
       if (sugg.length) ns += slotsCard(sugg);
-      else if (u.length) ns += '<div class="card pad"><p class="cap">' + (S.week ? 'No shared free time left this week.' : 'Checking calendars. One moment.') + '</p></div>';
-      ns += '<p class="cap note">Slots come from both calendars. Nothing is booked until you tap Schedule.</p>';
+      else if (u.length) ns += '<div class="card pad"><p class="cap">' + (S.week ? (S.members.length > 1 ? 'No free time left this week for these.' : 'No free time left this week.') : 'Checking calendars. One moment.') + '</p></div>';
+      ns += '<p class="cap note">' + (S.members.length > 1 ? "Slots come from everyone's calendars." : 'Slots come from your calendar.') + ' Nothing is booked until you tap Schedule.</p>';
       if (S.weekPlan && S.weekPlan.loading) ns += '<div class="card pad"><div class="typing" aria-label="Thinking"><i></i><i></i><i></i></div></div>';
       else if (S.weekPlan && S.cards.get(S.weekPlan.cardId)) ns += planCard(S.cards.get(S.weekPlan.cardId), false);
       else if (u.length) ns += '<button class="btn sec sm" data-act="planweek">' + ic('spark', 16) + 'Plan the week with AI</button>';
@@ -1051,13 +1144,22 @@ function pushRows() {
   return '<div class="setrow">' + ic('bell', 20) + '<div class="tx">This device<small>Get a nudge when something is yours or due soon.</small></div></div>' +
     '<div class="setrow"><button class="btn pri sm" data-act="pushon"' + (st === 'busy' ? ' disabled' : '') + '>' + (st === 'busy' ? 'Turning on' : 'Turn on notifications on this device') + '</button></div>';
 }
+const MAX_MEMBERS = 12;
+function memberRow(m) {
+  const can = m.isMe || isAdmin();
+  const title = esc(m.name) + (m.isMe ? ' (you)' : '') + (m.role === 'admin' ? '<span class="pill">Admin</span>' : '');
+  const sub = m.status === 'invited' ? 'Invited. Has not signed in yet.' : calStatusText(m);
+  const inner = av(m, 'lg') + '<div class="tx">' + title + '<small>' + sub + '</small></div>';
+  if (!can) return '<div class="setrow">' + inner + '</div>';
+  return '<button class="setrow tap" data-act="editmember" data-id="' + esc(m.id) + '">' + inner + ic('right', 16) + '</button>';
+}
 function vSettings() {
   const s = S.settings;
   const me = S.me;
   const ms = sortedMembers();
   const times = ['06:00', '06:30', '07:00', '07:30', '08:00', '08:30', '09:00'];
   if (s.digestTime && times.indexOf(s.digestTime) < 0) times.push(s.digestTime);
-  const calRows = ms.map((m) => {
+  const calRows = ms.filter((m) => m.isMe).map((m) => {
     const c = m.calendar || {};
     const icon = c.provider === 'microsoft' ? MS : c.provider === 'google' ? GOOGLE : ic('cal', 20);
     let right;
@@ -1070,18 +1172,20 @@ function vSettings() {
   }).join('');
   const aiSub = S.ai || s.aiEnabled === false ? 'Quick add, planning and balance ideas. It never changes anything without a tap.' : 'Not set up on the server. Quick add still works.';
   return '<div class="wrap narrow"><div class="hd center"><button class="iconbtn phone-only" data-act="back" aria-label="Back">' + ic('back', 22) + '</button><h1>Settings</h1></div>' +
-    '<h2>Members</h2><div class="card">' + ms.map((m) => setrow(av(m, 'lg'), esc(m.name) + (m.isMe ? ' (you)' : ''), calStatusText(m))).join('') + '</div>' +
+    '<h2>Members</h2><div class="card">' + ms.map(memberRow).join('') +
+      (isAdmin() ? (ms.length < MAX_MEMBERS ? '<div class="setrow"><button class="btn sec sm" data-act="addmember">' + ic('plus', 16) + 'Add a person</button></div>' :
+        setrow('', 'This household is full (' + MAX_MEMBERS + ' people).', '')) : '') + '</div>' +
     '<h2>Calendars</h2><div class="card">' + calRows +
       setrow(ic('calok', 20), 'Read busy times', 'We only see when you are busy. Never what the event is.') +
       '<div class="setrow"><button class="btn ghost sm flush" data-act="resync">' + ic('sync', 16) + 'Sync calendars now</button></div></div>' +
     '<h2>Notifications</h2><div class="card">' +
       setrow(ic('bell', 20), 'Assigned to me', '', sw('notifyAssigned', s.notifyAssigned, 'Notify when assigned to me')) +
       setrow(ic('clock', 20), 'Due soon', '30 minutes before', sw('notifyDue', s.notifyDue, 'Notify when due soon')) +
-      setrow(ic('check', 20), (ms.length > 1 ? 'Partner' : 'Someone') + ' finished something', '', sw('notifyPartnerDone', s.notifyPartnerDone, 'Notify when a task is finished')) +
+      setrow(ic('check', 20), 'Someone finished something', '', sw('notifyPartnerDone', s.notifyPartnerDone, 'Notify when a task is finished')) +
       '<div class="setrow">' + ic('today', 20) + '<div class="tx">Morning digest<small>One short note for the day</small></div>' +
         (s.digest ? '<select data-ch="digestTime" aria-label="Digest time">' + times.map((t) => '<option value="' + t + '"' + (s.digestTime === t ? ' selected' : '') + '>' + time12(t) + '</option>').join('') + '</select>' : '') +
         sw('digest', s.digest, 'Morning digest') + '</div>' + pushRows() + '</div>' +
-    '<h2>Assistant</h2><div class="card">' + setrow(ic('spark', 20), 'AI suggestions', aiSub, sw('aiEnabled', S.ai && s.aiEnabled !== false, 'AI suggestions', !S.ai && s.aiEnabled !== false)) + '</div>' +
+    '<h2>Assistant</h2><div class="card">' + setrow(ic('spark', 20), 'AI suggestions', aiSub + (isAdmin() ? '' : ' Only an admin can change this.'), sw('aiEnabled', S.ai && s.aiEnabled !== false, 'AI suggestions', !isAdmin() || (!S.ai && s.aiEnabled !== false))) + '</div>' +
     '<h2>Appearance</h2><div class="card pad"><div class="seg" role="group" aria-label="Theme">' + ['auto', 'light', 'dark'].map((t) =>
       '<button data-act="settheme" data-v="' + t + '" aria-pressed="' + (getTheme() === t) + '">' + t.charAt(0).toUpperCase() + t.slice(1) + '</button>').join('') + '</div></div>' +
     (isStandalone() ? '' : '<h2>Install</h2><div class="card">' + setrow(ic('phone', 20), 'Add Tandem to your home screen', 'On iPhone: tap Share, then Add to Home Screen. On Android: tap Install in the browser menu.') + '</div>') +
@@ -1101,7 +1205,8 @@ function vSignin() {
   return '<div class="signin">' + logo(72) + '<h1>' + esc(c.appName || 'Tandem') + '</h1><p class="tag">Run the house together.</p>' +
     (err ? '<p class="autherr" role="alert">' + esc(err) + '</p>' : '') + btns +
     '<p class="cap">Signing in also connects your calendar, so your tasks can show up there.</p>' +
-    (c.devLogin ? '<p class="devlinks"><a href="/auth/dev?as=1">Dev: sign in as 1</a><a href="/auth/dev?as=2">Dev: sign in as 2</a></p>' : '') +
+    (c.devLogin ? '<p class="devlinks">' + (c.devMembers && c.devMembers.length ? c.devMembers : [{ slot: 1 }, { slot: 2 }]).map((d) =>
+      '<a href="/auth/dev?as=' + enc(d.slot) + '">Dev: sign in as ' + esc(d.name || d.slot) + '</a>').join('') + '</p>' : '') +
     '<p class="cap foot">Private to your household. Hosted at home.</p></div>';
 }
 
@@ -1144,27 +1249,35 @@ function renderSheet() {
     setInert(false);
     return;
   }
-  if ((sh.type === 'detail' || sh.type === 'menu') && !taskById(sh.id) && !sh.pending) {
+  if (((sh.type === 'detail' || sh.type === 'menu') && !taskById(sh.id) && !sh.pending) || ((sh.type === 'member' || sh.type === 'remove') && !memberById(sh.id))) {
     S.sheet = null;
     o.innerHTML = '';
     setInert(false);
     return;
   }
   setInert(true);
-  const label = sh.type === 'quick' ? 'Add a task' : sh.type === 'menu' ? 'Task actions' : 'Task details';
+  const label = { quick: 'Add a task', menu: 'Task actions', detail: 'Task details', member: 'Person', addmember: 'Add a person', remove: 'Remove from household' }[sh.type];
   const existing = $('.sheet', o);
   if (existing && existing.dataset.sid === sh.sid) {
     if (sh.type === 'quick') drawQA();
-    else patchSheet(existing, sh.type === 'menu' ? menuSheet(taskById(sh.id)) : detailSheet(taskById(sh.id)));
+    else patchSheet(existing, sheetInner(sh));
     return;
   }
-  const inner = sh.type === 'quick' ? quickSheet() : sh.type === 'menu' ? menuSheet(taskById(sh.id)) : detailSheet(taskById(sh.id));
+  const inner = sh.type === 'quick' ? quickSheet() : sheetInner(sh);
   o.innerHTML = '<div class="scrim" data-act="close"></div><div class="sheet ' + sh.type + '" data-sid="' + sh.sid + '" role="dialog" aria-modal="true" aria-label="' + label + '"><div class="grab" aria-hidden="true"></div>' + inner + '</div>';
   applyGeo(o);
   if (sh.type === 'quick') drawQA();
   // Focus inside the sheet straight away, in the same tap, so the phone keyboard opens for quick add.
   const f = sh.type === 'quick' ? $('#qin') : $('.sheet [data-act="close"].iconbtn', o);
   if (f) try { f.focus({ preventScroll: true }); } catch (e) { f.focus(); }
+}
+
+function sheetInner(sh) {
+  if (sh.type === 'menu') return menuSheet(taskById(sh.id));
+  if (sh.type === 'member') return memberSheet(sh);
+  if (sh.type === 'addmember') return addMemberSheet(sh);
+  if (sh.type === 'remove') return removeSheet(sh);
+  return detailSheet(taskById(sh.id));
 }
 
 /** Update an open sheet without moving the field someone is typing in. */
@@ -1207,15 +1320,19 @@ function menuSheet(t) {
   const id = esc(t.id);
   const it = (act, v, icon, label) => '<button class="menu-i" data-act="' + act + '" data-id="' + id + '" data-v="' + esc(v) + '">' + icon + esc(label) + '</button>';
   let h = '<div class="sh-h"><b>' + esc(t.title) + '</b><button class="iconbtn" data-act="close" aria-label="Close">' + ic('x', 20) + '</button></div><div class="sh-b">';
-  const meName = (m) => (m.isMe ? 'me' : m.name);
-  if (t.who === 'either') {
-    for (const m of sortedMembers()) h += it('assign', m.id, av(m), 'Give to ' + meName(m));
-  } else if (t.who === 'turns') {
-    for (const m of others(t.assigneeId)) h += it('assign', m.id, av(m), 'Swap turns. ' + (m.isMe ? 'You do' : m.name + ' does') + ' this one');
+  const give = (v, m, label) => '<button class="pk" data-act="assign" data-id="' + id + '" data-v="' + esc(v) + '" aria-label="' + esc(label) + '">' + av(m, 'sm') + esc(m ? (m.isMe ? 'Me' : m.name) : 'Anyone') + '</button>';
+  let heading = 'Give to';
+  let chips = '';
+  if (t.who === 'turns') {
+    heading = 'Give this turn to';
+    for (const mid of rotaOf(t)) if (mid !== t.assigneeId) { const m = memberById(mid); chips += give(m.id, m, 'Give this turn to ' + (m.isMe ? 'me' : m.name)); }
+  } else if (t.who === 'either') {
+    for (const m of meFirst()) chips += give(m.id, m, 'Give to ' + (m.isMe ? 'me' : m.name));
   } else {
-    for (const m of others(t.assigneeId)) h += it('assign', m.id, av(m), 'Give to ' + meName(m));
-    if (S.members.length > 1) h += it('assign', 'either', av(null), 'Either of us');
+    for (const m of meFirst()) if (m.id !== t.assigneeId) chips += give(m.id, m, 'Give to ' + (m.isMe ? 'me' : m.name));
+    if (S.members.length > 1) chips += give('either', null, 'Open to anyone');
   }
+  if (chips) h += '<div class="menu-h" id="give-l">' + heading + '</div><div class="menu-g" role="group" aria-labelledby="give-l">' + chips + '</div>';
   const tomorrow = addDays(S.today, 1);
   const sat = nextWeekday(S.today, 6, true);
   if (t.dueDate !== tomorrow) h += it('snooze', tomorrow, ic('clock', 22), 'Snooze to tomorrow');
@@ -1229,15 +1346,114 @@ function calDest(t) {
   const c = t.calendar || {};
   if (!c.on) return 'Not on a calendar.';
   if (c.state === 'error') return 'The calendar did not take this change. It will try again.';
-  if (t.who === 'either') return 'Shows on both calendars as free time until one of you takes it.';
+  if (t.who === 'either') {
+    const g = groupOf(t);
+    return g ? 'Shows on ' + possessives(g) + ' calendars as free time until one of them takes it.' : "Shows on everyone's calendars as free time until someone takes it.";
+  }
   const m = effMember(t);
   if (!m) return 'Not on a calendar.';
   const mc = m.calendar || {};
   if (mc.status === 'none' || !mc.status) return (m.isMe ? 'You have' : m.name + ' has') + ' no calendar connected yet.';
   if (mc.status === 'needs_reauth') return calWhere(m) + ' needs a reconnect first.';
   const where = 'Goes to ' + calWhere(m) + ', ' + (mc.calendarName || 'Household');
-  if (t.who === 'turns') return where + ' this time. Then it alternates.';
+  if (t.who === 'turns') { const nx = nextTurn(t); return where + ' this time.' + (nx ? ' Then it goes to ' + (nx.isMe ? 'you' : nx.name) + '.' : ''); }
   return where + '.';
+}
+
+/* ----- the Who picker: one person, anyone (everyone or a group), take turns ----- */
+/** The current saved value of the sheet being edited (task detail or quick add). */
+function curWho() {
+  const sh = S.sheet;
+  if (sh && sh.type === 'detail') {
+    const t = taskById(sh.id);
+    return t ? { who: t.who, assigneeId: t.assigneeId, memberIds: t.memberIds || null } : { who: 'member', assigneeId: S.me.id, memberIds: null };
+  }
+  const p = qaVals();
+  return { who: p.who, assigneeId: p.assigneeId, memberIds: p.memberIds || null };
+}
+function draftFrom(v) {
+  const valid = (ids) => (ids || []).filter((id) => memberById(id));
+  if (v.who === 'either') { const ids = valid(v.memberIds); return { mode: 'either', assigneeId: null, ids: ids.length >= S.members.length ? [] : ids }; }
+  if (v.who === 'turns') { const ids = valid(v.memberIds); return { mode: 'turns', assigneeId: v.assigneeId, ids: ids.length ? ids : sortedMembers().map((m) => m.id) }; }
+  return { mode: 'member', assigneeId: v.assigneeId, ids: [] };
+}
+const whoDraft = () => (S.sheet && S.sheet.whoDraft) || draftFrom(curWho());
+/** Fields to save for a draft, or null while it is not valid yet. */
+function whoFields(d) {
+  if (d.mode === 'member') return d.assigneeId && memberById(d.assigneeId) ? { who: 'member', assigneeId: d.assigneeId } : null;
+  if (d.mode === 'either') {
+    if (d.ids.length === 1) return null;
+    return { who: 'either', assigneeId: null, memberIds: !d.ids.length || d.ids.length >= S.members.length ? null : d.ids.slice() };
+  }
+  if (d.ids.length < 2) return null;
+  return { who: 'turns', assigneeId: d.ids.includes(d.assigneeId) ? d.assigneeId : d.ids[0], memberIds: d.ids.slice() };
+}
+function sameWho(f, cur) {
+  if (f.who !== cur.who) return false;
+  if (f.who !== 'either' && f.assigneeId !== cur.assigneeId) return false;
+  if (f.who === 'member') return true;
+  const a = f.memberIds || [];
+  const b = cur.memberIds || [];
+  return f.who === 'either' && (!a.length || a.length >= S.members.length) && (!b.length || b.length >= S.members.length) ? true : JSON.stringify(a) === JSON.stringify(b);
+}
+/** Save the draft if it is valid; otherwise keep it on the sheet and wait for more taps. */
+function whoApply(d) {
+  const sh = S.sheet;
+  if (!sh) return;
+  const f = whoFields(d);
+  if (!f) { sh.whoDraft = d; renderSheet(); return; }
+  sh.whoDraft = null;
+  if (sh.type === 'quick') {
+    Object.assign(sh.ov, { who: f.who, assigneeId: f.assigneeId, memberIds: f.memberIds || null });
+    if (f.who === 'member') sh.edit = null;
+    sh.clarify = null;
+    drawQA();
+    return;
+  }
+  const t = taskById(sh.id);
+  if (!t) return;
+  if (sameWho(f, curWho())) { renderSheet(); return; }
+  patchTask(t.id, f);
+}
+function whoPicker(d, o) {
+  const n = S.members.length;
+  const modes = n > 1 ? [['member', 'One person'], ['either', 'Anyone'], ['turns', 'Take turns']] : [['member', 'One person']];
+  const turnsOff = o.gateTurns && !o.hasRepeat;
+  let h = '<div class="seg whomode" role="group" aria-labelledby="who-l">' + modes.map((m) =>
+    '<button data-act="wmode" data-v="' + m[0] + '" aria-pressed="' + (d.mode === m[0]) + '"' + (m[0] === 'turns' && turnsOff ? ' aria-disabled="true"' : '') + '>' + m[1] + '</button>').join('') + '</div>';
+  const chip = (v, m, on, label, extra) => '<button class="pk" data-act="wpick" data-v="' + esc(v) + '" aria-pressed="' + !!on + '">' +
+    (extra || '') + av(m, 'sm') + esc(label) + '<span class="tick">' + ic('check', 14, 3) + '</span></button>';
+  const nm = (m) => m.name + (m.isMe && n > 1 ? ' (you)' : '');
+  let cap = '';
+  if (d.mode === 'member') {
+    h += '<div class="pick" role="group" aria-label="Who does it">' + meFirst().map((m) => chip(m.id, m, d.assigneeId === m.id, nm(m))).join('') + '</div>';
+    if (!d.assigneeId) cap = 'Pick one person.';
+  } else if (d.mode === 'either') {
+    const everyone = !d.ids.length;
+    h += '<div class="pick" role="group" aria-label="Open to">' + chip('all', null, everyone, 'Everyone') +
+      meFirst().map((m) => chip(m.id, m, !everyone && d.ids.includes(m.id), nm(m))).join('') + '</div>';
+    if (d.ids.length === 1) cap = 'Pick at least two people, or use One person.';
+    else if (everyone) cap = 'Open to everyone. Whoever gets to it taps I\'ll take it.';
+    else cap = 'Open to ' + audienceLabel(sortedMembers().filter((m) => d.ids.includes(m.id)).map((m) => m.name)) + '. Whoever gets to it taps I\'ll take it.';
+  } else {
+    h += '<div class="pick" role="group" aria-label="Who takes turns, in order">' + sortedMembers().map((m) => {
+      const i = d.ids.indexOf(m.id);
+      return chip(m.id, m, i >= 0, nm(m), i >= 0 ? '<span class="ord" aria-label="number ' + (i + 1) + '">' + (i + 1) + '</span>' : '');
+    }).join('') + '</div>';
+    if (d.ids.length < 2) cap = 'Taking turns needs at least two people.';
+    else {
+      const cur = d.ids.includes(d.assigneeId) ? d.assigneeId : d.ids[0];
+      const i = d.ids.indexOf(cur);
+      const after = d.ids.slice(i + 1).concat(d.ids.slice(0, i)).map((id) => memberById(id).name);
+      h += '<div class="thistime cap"><label for="wthis">This time:</label><select id="wthis" data-ch="wthis">' + d.ids.map((id) => {
+        const m = memberById(id);
+        return '<option value="' + esc(id) + '"' + (id === cur ? ' selected' : '') + '>' + esc(m.name) + '</option>';
+      }).join('') + '</select><span>Then ' + esc(after.join(', then ')) + '.</span></div>';
+    }
+  }
+  if (o.hint) cap = 'Taking turns needs a repeat. Pick one below first.';
+  if (cap) h += '<p class="cap" role="status">' + esc(cap) + '</p>';
+  return h;
 }
 
 function detailSheet(t) {
@@ -1273,16 +1489,7 @@ function detailSheet(t) {
   if (t.repeat && !choices.some((c) => c.rrule === t.repeat.rrule)) choices.unshift({ rrule: t.repeat.rrule, label: t.repeat.label || rruleLabel(t.repeat.rrule) });
   const rep = '<option value="">Does not repeat</option>' + choices.map((c) => '<option value="' + esc(c.rrule) + '"' + (t.repeat && t.repeat.rrule === c.rrule ? ' selected' : '') + '>' + esc(c.label) + '</option>').join('');
   // Who
-  const segs = sortedMembers().map((m) => ({ v: 'm:' + m.id, on: t.who === 'member' && t.assigneeId === m.id, html: av(m, 'sm') + '<span class="lbltx">' + esc(m.name) + '</span>' }));
-  if (S.members.length > 1) segs.push({ v: 'either', on: t.who === 'either', html: av(null, 'sm') + 'Either' });
-  if (S.members.length > 1) segs.push({ v: 'turns', on: t.who === 'turns', html: 'Take turns', dis: !t.repeat });
-  const seg = segs.map((s) => '<button data-act="setwho" data-id="' + id + '" data-v="' + esc(s.v) + '" aria-pressed="' + s.on + '"' + (s.dis ? ' aria-disabled="true"' : '') + '>' + s.html + '</button>').join('');
-  let whoCap = '';
-  if (t.who === 'turns') {
-    const cur = memberById(t.assigneeId);
-    const nxt = others(t.assigneeId)[0];
-    if (cur && nxt) whoCap = '<p class="cap">This time: ' + esc(cur.name) + '. Next time: ' + esc(nxt.name) + '.</p>';
-  } else if (sh.turnsHint && !t.repeat) whoCap = '<p class="cap">Taking turns needs a repeat. Pick one below first.</p>';
+  const whoHTML = whoPicker(whoDraft(), { gateTurns: true, hasRepeat: !!t.repeat, hint: sh.turnsHint && !t.repeat });
   // Calendar
   const cal = t.calendar || {};
   let calExtra = '';
@@ -1311,7 +1518,7 @@ function detailSheet(t) {
   }
   return '<div class="sh-h"><b>Task</b><button class="iconbtn" data-act="close" aria-label="Close">' + ic('x', 20) + '</button></div><div class="sh-b">' +
     '<div data-k="title"><input class="title-in" data-in="title" data-id="' + id + '" value="' + esc(t.title) + '" aria-label="Title" maxlength="200" enterkeyhint="done"></div>' +
-    '<div class="field" data-k="who"><span class="lbl" id="who-l">Who</span><div class="seg" role="group" aria-labelledby="who-l">' + seg + '</div>' + whoCap + '</div>' +
+    '<div class="field" data-k="who"><span class="lbl" id="who-l">Who</span>' + whoHTML + '</div>' +
     '<div class="field pair" data-k="when"><label><span class="lbl">Day</span><select class="inp" data-ch="day" data-id="' + id + '">' + days + '</select></label>' +
       '<label><span class="lbl">Time</span><select class="inp" data-ch="time" data-id="' + id + '">' + times + '</select></label></div>' +
     '<div class="field" data-k="repeat"><label><span class="lbl">Repeat</span><select class="inp" id="repeat-sel" data-ch="repeat" data-id="' + id + '">' + rep + '</select></label></div>' +
@@ -1323,6 +1530,174 @@ function detailSheet(t) {
     '<div class="field" data-k="activity"><span class="lbl">Activity</span>' + act + '</div>' +
     '</div><div class="sh-f"><button class="btn danger" data-act="del" data-id="' + id + '" aria-label="Delete task">' + ic('trash', 18) + 'Delete</button>' +
     '<button class="btn pri" data-act="donesheet" data-id="' + id + '">' + ic('check', 18, 2.6) + (t.done ? 'Mark not done' : 'Mark done') + '</button></div>';
+}
+
+/* ----- members: edit, add, remove ----- */
+const LOOKS = ['blue', 'orange', 'purple', 'teal', 'pink', 'olive', 'red', 'sky', 'brown', 'indigo', 'gold', 'plum'];
+const SHAPES = ['circle', 'rounded square', 'hexagon', 'leaf'];
+const PROVIDERS = { google: 'Google', microsoft: 'Microsoft' };
+const shHead = (title) => '<div class="sh-h"><b>' + esc(title) + '</b><button class="iconbtn" data-act="close" aria-label="Close">' + ic('x', 20) + '</button></div>';
+const errLine = (sh) => (sh.err ? '<p class="cap err" role="alert">' + esc(sh.err) + '</p>' : '');
+function memberError(e) {
+  const c = e && e.code;
+  if (c === 'name_taken') return 'Someone in the household already has that name.';
+  if (c === 'color_taken') return 'Someone else has that look. Pick another.';
+  if (c === 'member_exists') return 'That account is already in the household.';
+  if (c === 'household_full') return 'This household is full (' + MAX_MEMBERS + ' people).';
+  if (c === 'last_admin') return 'The household needs at least one admin.';
+  if (c === 'already_signed_in') return 'They have signed in already, so the account cannot change.';
+  if (c === 'cannot_remove_self') return 'You cannot remove yourself.';
+  if (c === 'forbidden') return 'Only an admin can do that.';
+  if (c === 'offline') return 'You are offline. That did not save.';
+  return (e && e.status === 400 && e.message) || 'Could not save that.';
+}
+function providerOptions(cur) {
+  const p = (S.config && S.config.providers) || {};
+  let keys = Object.keys(PROVIDERS).filter((k) => p[k]);
+  if (!keys.length) keys = Object.keys(PROVIDERS);
+  if (cur && keys.indexOf(cur) < 0 && PROVIDERS[cur]) keys.push(cur);
+  return keys.map((k) => '<option value="' + k + '"' + (k === cur ? ' selected' : '') + '>' + (k === 'microsoft' ? 'Microsoft (work, school or personal Microsoft account)' : 'Google') + '</option>').join('');
+}
+async function ensureConfig() {
+  if (S.config) return;
+  try { S.config = await api('/api/config', { allow401: true }); renderSheet(); } catch (e) { /* both providers are offered */ }
+}
+function memberSheet(sh) {
+  const m = memberById(sh.id);
+  if (!m) return shHead('Person') + '<div class="sh-b"></div>';
+  const d = sh.draft;
+  const admin = isAdmin() && !m.isMe;
+  const ini = (d.initial || d.name || '?').trim().slice(0, 2) || '?';
+  const taken = new Map(S.members.filter((x) => x.id !== m.id).map((x) => [x.color, x.name]));
+  const swatches = LOOKS.map((nm, i) => {
+    const n = i + 1;
+    const by = taken.get(n);
+    const label = nm + ' ' + SHAPES[i % 4] + (by ? ', taken by ' + by : '');
+    return '<button class="swatch" data-act="mlook" data-v="' + n + '" aria-pressed="' + (d.color === n) + '" aria-label="' + esc(label) + '"' + (by ? ' aria-disabled="true" title="' + esc(by) + '"' : '') + '>' +
+      av({ color: n, initial: ini, name: d.name }, 'lg') + '</button>';
+  }).join('');
+  let h = shHead(m.isMe ? 'You' : m.name) + '<div class="sh-b">' +
+    '<div class="field formrow" data-k="mname"><label><span class="lbl">Name</span><input class="inp" id="mname" data-in="mf" data-f="name" value="' + esc(d.name) + '" maxlength="40" autocomplete="off"></label>' +
+    '<label class="ini"><span class="lbl">Initial</span><input class="inp" id="minitial" data-in="mf" data-f="initial" value="' + esc(d.initial) + '" maxlength="2" autocomplete="off"></label></div>' +
+    '<div class="field" data-k="mlook"><span class="lbl" id="look-l">Look</span><div class="swatches" role="group" aria-labelledby="look-l">' + swatches + '</div></div>';
+  if (admin) {
+    h += '<div class="field card" data-k="madmin"><div class="setrow">' + ic('gear', 20) + '<div class="tx">Admin<small>Admins can add, change and remove people.</small></div>' +
+      '<span class="swhit"><button class="sw" role="switch" aria-checked="' + (d.role === 'admin') + '" data-act="madmin" aria-label="Admin"></button></span></div></div>';
+    if (m.status === 'invited') {
+      h += '<div class="field" data-k="mprov"><label><span class="lbl">Account type</span><select class="inp" data-ch="mprov">' + providerOptions(d.provider) + '</select></label></div>' +
+        '<div class="field" data-k="memail"><label><span class="lbl">Email</span><input class="inp" type="email" id="memail" data-in="mf" data-f="email" value="' + esc(d.email) + '" autocomplete="off" inputmode="email"></label></div>';
+    }
+    h += '<div class="field" data-k="mremove"><button class="btn danger flush" data-act="mremove" data-id="' + esc(m.id) + '">' + ic('trash', 18) + 'Remove from household</button></div>';
+  }
+  h += '<div data-k="merr">' + errLine(sh) + '</div></div><div class="sh-f"><button class="btn ghost" data-act="close">Cancel</button><button class="btn pri" data-act="msave"' + (sh.busy ? ' disabled' : '') + '>' + (sh.busy ? 'Saving' : 'Save') + '</button></div>';
+  return h;
+}
+function addMemberSheet(sh) {
+  const d = sh.draft;
+  return shHead('Add a person') + '<div class="sh-b">' +
+    '<p class="cap" data-k="addhelp">They sign in with this account. Tandem does not send email, so tell them yourself.</p>' +
+    '<div class="field" data-k="aname"><label><span class="lbl">Name</span><input class="inp" id="aname" data-in="mf" data-f="name" value="' + esc(d.name) + '" maxlength="40" autocomplete="off"></label></div>' +
+    '<div class="field" data-k="aprov"><label><span class="lbl">Account type</span><select class="inp" data-ch="mprov">' + providerOptions(d.provider) + '</select></label></div>' +
+    '<div class="field" data-k="aemail"><label><span class="lbl">Email</span><input class="inp" type="email" id="aemail" data-in="mf" data-f="email" value="' + esc(d.email) + '" autocomplete="off" inputmode="email" placeholder="name@example.com"></label></div>' +
+    '<div data-k="merr">' + errLine(sh) + '</div></div><div class="sh-f"><button class="btn ghost" data-act="close">Cancel</button><button class="btn pri" data-act="maddsave"' + (sh.busy ? ' disabled' : '') + '>' + (sh.busy ? 'Adding' : 'Add') + '</button></div>';
+}
+function removeSheet(sh) {
+  const m = memberById(sh.id);
+  if (!m) return shHead('Remove') + '<div class="sh-b"></div>';
+  const opts = '<option value="anyone"' + (sh.reassign === 'anyone' ? ' selected' : '') + '>Anyone</option>' +
+    others(m.id).map((x) => '<option value="' + esc(x.id) + '"' + (sh.reassign === x.id ? ' selected' : '') + '>' + esc(x.isMe ? x.name + ' (you)' : x.name) + '</option>').join('');
+  return shHead('Remove ' + m.name) + '<div class="sh-b"><div class="warnbox" data-k="rtext">' +
+    esc(m.name) + ' will be signed out and cannot sign in again. They leave every rota. Their Tandem events are removed from their calendar. Done tasks and history stay.</div>' +
+    '<div class="field" data-k="rto"><label><span class="lbl">Their open tasks go to</span><select class="inp" data-ch="mreassign">' + opts + '</select></label></div>' +
+    '<div data-k="merr">' + errLine(sh) + '</div></div><div class="sh-f"><button class="btn ghost" data-act="close">Cancel</button><button class="btn danger solid" data-act="mremoveyes" data-id="' + esc(m.id) + '"' + (sh.busy ? ' disabled' : '') + '>' + esc((sh.busy ? 'Removing ' : 'Remove ') + m.name) + '</button></div>';
+}
+function copyText(text) {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text).then(() => snack('Link copied.'), () => snack(text));
+  } catch (e) { /* fall through */ }
+  snack(text);
+  return Promise.resolve();
+}
+async function saveMember() {
+  const sh = S.sheet;
+  if (!sh || sh.type !== 'member' || sh.busy) return;
+  const m = memberById(sh.id);
+  if (!m) return;
+  const d = sh.draft;
+  const body = {};
+  if (d.name.trim() !== m.name) body.name = d.name.trim();
+  if (d.initial.trim() && d.initial.trim() !== m.initial) body.initial = d.initial.trim();
+  if (d.color !== m.color) body.color = d.color;
+  if (isAdmin() && !m.isMe) {
+    if (d.role !== m.role) body.role = d.role;
+    if (m.status === 'invited' && d.provider !== m.provider) body.provider = d.provider;
+    if (m.status === 'invited' && d.email.trim() && d.email.trim() !== (m.email || '')) body.email = d.email.trim();
+  }
+  if (!d.name.trim()) { sh.err = 'Add a name.'; renderSheet(); return; }
+  if (!Object.keys(body).length) { closeSheet(); return; }
+  sh.busy = true;
+  sh.err = null;
+  renderSheet();
+  try {
+    await api('/api/members/' + enc(m.id), { method: 'PATCH', body });
+    await loadMe();
+    if (S.sheet === sh) closeSheet();
+    render();
+    snack('Saved.');
+  } catch (e) {
+    if (S.sheet !== sh) return;
+    sh.busy = false;
+    sh.err = memberError(e);
+    renderSheet();
+  }
+}
+async function addMember() {
+  const sh = S.sheet;
+  if (!sh || sh.type !== 'addmember' || sh.busy) return;
+  const d = sh.draft;
+  const name = d.name.trim();
+  const email = d.email.trim();
+  if (!name) { sh.err = 'Add a name.'; renderSheet(); return; }
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { sh.err = 'Add the email address of their ' + PROVIDERS[d.provider] + ' account.'; renderSheet(); return; }
+  sh.busy = true;
+  sh.err = null;
+  renderSheet();
+  try {
+    const r = await api('/api/members', { method: 'POST', body: { name, provider: d.provider, email } });
+    await loadMe();
+    if (S.sheet === sh) closeSheet();
+    render();
+    const who = (r && r.member && r.member.name) || name;
+    snack(who + ' can now sign in with that ' + PROVIDERS[d.provider] + ' account. Tandem does not send email, so tell them the address.', { label: 'Copy link', fn: () => copyText(location.origin) }, 9000);
+  } catch (e) {
+    if (S.sheet !== sh) return;
+    sh.busy = false;
+    sh.err = memberError(e);
+    renderSheet();
+  }
+}
+async function removeMember(id) {
+  const sh = S.sheet;
+  const m = memberById(id);
+  if (!sh || sh.type !== 'remove' || sh.busy || !m) return;
+  sh.busy = true;
+  sh.err = null;
+  renderSheet();
+  try {
+    const r = await api('/api/members/' + enc(id) + '/remove', { method: 'POST', body: { reassignTo: sh.reassign || 'anyone' } });
+    await loadMe();
+    await loadTasks().catch(() => {});
+    S.week = null;
+    if (S.sheet === sh) closeSheet();
+    render();
+    const n = (r && r.moved) || 0;
+    snack(m.name + ' is no longer in the household.' + (n ? ' ' + n + (n === 1 ? ' task was' : ' tasks were') + ' moved.' : ''));
+  } catch (e) {
+    if (S.sheet !== sh) return;
+    sh.busy = false;
+    sh.err = memberError(e);
+    renderSheet();
+  }
 }
 
 /* =========================================================================
@@ -1341,12 +1716,19 @@ function quickSheet() {
 function qaVals() {
   const q = S.sheet;
   const p = parseQuick(q.text, parseCtx());
-  const v = { title: p.title, who: p.who, assigneeId: p.assigneeId, dueDate: p.dueDate, dueTime: p.dueTime, repeat: p.repeat, calendar: null, durationMin: null };
+  const v = { title: p.title, who: p.who, assigneeId: p.assigneeId, memberIds: p.memberIds || null, dueDate: p.dueDate, dueTime: p.dueTime, repeat: p.repeat, calendar: null, durationMin: null };
   Object.assign(v, q.ov);
+  if (S.members.length < 2 && v.who !== 'member') { v.who = 'member'; v.assigneeId = S.me.id; }
   if (!v.who || (v.who === 'member' && !memberById(v.assigneeId))) { v.who = 'member'; v.assigneeId = S.me.id; }
-  if (v.who === 'either') v.assigneeId = null;
+  v.memberIds = v.who === 'member' ? null : (v.memberIds || []).filter((id) => memberById(id));
+  if (v.who === 'either') {
+    v.assigneeId = null;
+    if (v.memberIds.length === 1) { v.who = 'member'; v.assigneeId = v.memberIds[0]; v.memberIds = null; }
+    else if (!v.memberIds.length || v.memberIds.length >= S.members.length) v.memberIds = null;
+  }
   if (v.who === 'turns') {
-    if (!memberById(v.assigneeId)) v.assigneeId = S.me.id;
+    if (v.memberIds.length < 2) v.memberIds = sortedMembers().map((m) => m.id);
+    if (!memberById(v.assigneeId) || !v.memberIds.includes(v.assigneeId)) v.assigneeId = v.memberIds.includes(S.me.id) ? S.me.id : v.memberIds[0];
     if (!v.repeat) {
       const c = repeatChoices(v.dueDate || S.today)[1];
       v.repeat = { rrule: c.rrule, label: c.label };
@@ -1372,32 +1754,31 @@ function drawQA() {
   const p = qaVals();
   const e = q.edit;
   const m = p.who === 'either' ? null : memberById(p.assigneeId);
-  const whoLabel = p.who === 'turns' ? 'Take turns' : p.who === 'either' ? 'Either of us' : m ? (m.isMe ? m.name + ' (you)' : m.name) : 'Me';
+  const g = groupOf(p);
+  const whoLabel = p.who === 'turns' ? 'Take turns' : p.who === 'either' ? (g ? audienceLabel(g.map((x) => x.name)) : 'Anyone') : m ? (m.isMe ? m.name + ' (you)' : m.name) : 'Me';
   const chip = (k, c, html, label) => '<button class="chip ' + c + '" data-act="qchip" data-v="' + k + '" aria-expanded="' + (e === k) + '" aria-label="' + esc(label) + '. Tap to change">' + html + '</button>';
   const when = p.dueDate ? relDay(p.dueDate, S.today) + (p.dueTime ? ', ' + time12(p.dueTime) : '') : '';
   let h = '<div class="chips">';
   h += '<button class="chip t" data-act="qfocus" aria-label="Title: ' + esc(p.title || 'untitled') + '"><span>' + esc(p.title || 'Untitled task') + '</span></button>';
-  h += chip('who', '', av(m, 'sm', p.who === 'turns') + esc(whoLabel), 'Who: ' + whoLabel);
+  h += chip('who', '', (g ? avGroup(g) : av(m, 'sm', p.who === 'turns')) + esc(whoLabel), 'Who: ' + whoLabel);
   h += p.dueDate ? chip('day', '', ic('clock', 16) + esc(when), 'When: ' + when) : chip('day', 'ghost', ic('plus', 14) + 'When', 'No date');
   h += p.repeat ? chip('repeat', '', ic('repeat', 16) + esc(p.repeat.label), 'Repeats ' + p.repeat.label) : chip('repeat', 'ghost', ic('plus', 14) + 'Repeat', 'Does not repeat');
   if (p.dueDate) {
-    const calName = p.who === 'either' ? 'Both calendars' : m && m.calendar && m.calendar.label ? m.calendar.label : 'Calendar';
+    const calName = p.who === 'either' ? (g ? possessives(g) + ' calendars' : "Everyone's calendars") : m && m.calendar && m.calendar.label ? m.calendar.label : 'Calendar';
     h += '<button class="chip ' + (p.calendar ? 'on' : 'ghost') + '" data-act="qcal" role="switch" aria-checked="' + !!p.calendar + '" aria-label="Add to calendar">' + ic(p.calendar ? 'calok' : 'cal', 16) + esc(p.calendar ? calName : 'Not on calendar') + '</button>';
   }
   h += '</div>';
-  if (e) {
+  if (e === 'who') {
+    h += '<div class="opts col" role="group" aria-label="Change who"><span class="sr" id="who-l">Who</span>' + whoPicker(whoDraft(), { gateTurns: false }) + '</div>';
+  } else if (e) {
     let opts = [];
     const cur = (v) => {
-      if (e === 'who') return v === 'either' ? p.who === 'either' : v === 'turns' ? p.who === 'turns' : p.who === 'member' && 'm:' + p.assigneeId === v;
       if (e === 'repeat') return (p.repeat ? p.repeat.rrule : '') === v;
       if (v.charAt(0) === 'd') return v === 'dn' ? !p.dueDate : p.dueDate === v.slice(1);
       return v === 'tn' ? !p.dueTime : p.dueTime === v.slice(1);
     };
     let extra = '';
-    if (e === 'who') {
-      opts = sortedMembers().map((mm) => ['m:' + mm.id, av(mm, 'sm') + esc(mm.name)]);
-      if (S.members.length > 1) opts.push(['either', 'Either of us'], ['turns', 'Take turns']);
-    } else if (e === 'day') {
+    if (e === 'day') {
       const sat = nextWeekday(S.today, 6, true);
       const nw = weekdayNextWeek(S.today, 1);
       opts = [['d' + S.today, 'Today'], ['d' + addDays(S.today, 1), 'Tomorrow']];
@@ -1427,6 +1808,7 @@ function normalizeParsed(a) {
   if (a.title && String(a.title).trim()) v.title = String(a.title).trim().slice(0, 200);
   if (a.who === 'either') { v.who = 'either'; v.assigneeId = null; }
   else if (a.who === 'turns' || a.who === 'member') { v.who = a.who; v.assigneeId = memberById(a.assigneeId) ? a.assigneeId : S.me.id; }
+  if (v.who && v.who !== 'member') v.memberIds = Array.isArray(a.memberIds) ? a.memberIds.filter((id) => memberById(id)) : null;
   if (a.dueDate === null || isISODate(a.dueDate)) v.dueDate = a.dueDate || null;
   if (a.dueTime === null || /^\d{2}:\d{2}$/.test(a.dueTime || '')) v.dueTime = a.dueTime || null;
   if (a.repeat && a.repeat.rrule) v.repeat = { rrule: a.repeat.rrule, label: a.repeat.label || rruleLabel(a.repeat.rrule), mode: a.repeat.mode };
@@ -1471,12 +1853,13 @@ async function qadd() {
   if (!v.title) { drawQA(); return; }
   const body = { title: v.title, who: v.who, calendar: !!v.calendar };
   if (v.who !== 'either') body.assigneeId = v.assigneeId;
+  if (v.who !== 'member' && v.memberIds) body.memberIds = v.memberIds;
   if (v.dueDate) body.dueDate = v.dueDate;
   if (v.dueTime) body.dueTime = v.dueTime;
   if (v.durationMin) body.durationMin = v.durationMin;
   if (v.repeat) body.repeat = v.repeat.mode ? { rrule: v.repeat.rrule, mode: v.repeat.mode } : { rrule: v.repeat.rrule };
   closeSheet();
-  const tmp = { id: 'tmp_' + Date.now(), _tmp: true, title: v.title, notes: '', who: v.who, assigneeId: v.who === 'either' ? null : v.assigneeId,
+  const tmp = { id: 'tmp_' + Date.now(), _tmp: true, title: v.title, notes: '', who: v.who, assigneeId: v.who === 'either' ? null : v.assigneeId, memberIds: v.memberIds || null,
     dueDate: v.dueDate || null, dueTime: v.dueTime || null, durationMin: v.durationMin || 30, repeat: v.repeat ? { rrule: v.repeat.rrule, label: v.repeat.label } : null,
     calendar: { on: !!v.calendar, state: v.calendar ? 'pending' : 'off' }, done: false, subtasks: [], rev: 0, createdAt: new Date().toISOString() };
   S.tasks.push(tmp);
@@ -1593,13 +1976,14 @@ function reassign(id, v) {
   const t = taskById(id);
   if (!t) return;
   const prev = { who: t.who, assigneeId: t.assigneeId };
+  if (t.who !== 'member') prev.memberIds = t.memberIds || null;
   let fields;
-  if (v === 'either') fields = { who: 'either', assigneeId: null };
+  if (v === 'either') fields = { who: 'either', assigneeId: null, memberIds: null };
   else if (t.who === 'turns') fields = { assigneeId: v };
   else fields = { who: 'member', assigneeId: v };
   const m = memberById(v);
   patchTask(id, fields, {
-    msg: (nt) => (v === 'either' ? 'Open to either of you now.' : m && m.isMe ? 'It is yours.' + calNote(nt) : 'Moved to ' + (m ? m.name : 'them') + '.' + calNote(nt)),
+    msg: (nt) => (v === 'either' ? 'Open to anyone now.' : m && m.isMe ? 'It is yours.' + calNote(nt) : 'Moved to ' + (m ? m.name : 'them') + '.' + calNote(nt)),
     undo: () => patchTask(id, prev, { msg: 'Undone.' }),
   });
 }
@@ -1615,8 +1999,10 @@ function snoozeTo(id, date) {
   });
 }
 function claimTask(id) {
-  taskOp(id, (t) => Object.assign(t, { who: 'member', assigneeId: S.me.id }), () => api('/api/tasks/' + enc(id) + '/claim', { method: 'POST' }), {
-    done: (res) => snack('It is yours.' + calNote(res.task), { label: 'Undo', fn: () => patchTask(id, { who: 'either', assigneeId: null }, { msg: 'Back in the shared pile.' }) }),
+  const t0 = taskById(id);
+  const group = t0 && t0.memberIds && t0.memberIds.length ? t0.memberIds.slice() : null;
+  taskOp(id, (t) => Object.assign(t, { who: 'member', assigneeId: S.me.id, memberIds: null }), () => api('/api/tasks/' + enc(id) + '/claim', { method: 'POST' }), {
+    done: (res) => snack('It is yours.' + calNote(res.task), { label: 'Undo', fn: () => patchTask(id, { who: 'either', assigneeId: null, memberIds: group }, { msg: 'Back in the shared pile.' }) }),
     retry: () => claimTask(id),
   });
 }
@@ -1681,6 +2067,7 @@ async function undoApply(tasks, before, existed) {
     const cur = taskById(t.id) || t;
     const fields = {};
     for (const k of ['who', 'assigneeId', 'dueDate', 'dueTime']) if (JSON.stringify(prev[k] == null ? null : prev[k]) !== JSON.stringify(cur[k] == null ? null : cur[k])) fields[k] = prev[k] == null ? null : prev[k];
+    if (fields.who && prev.who !== 'member') fields.memberIds = prev.memberIds || null;
     if (prev.calendar && cur.calendar && !!prev.calendar.on !== !!cur.calendar.on) fields.calendar = !!prev.calendar.on;
     if (Object.keys(fields).length) jobs.push(patchTask(t.id, fields));
     const had = new Set((prev.subtasks || []).map((s) => s.id));
@@ -1783,7 +2170,27 @@ const A = {
     render();
     if (s) api('/api/ai/proposals/' + enc(s.p.id) + '/dismiss', { method: 'POST' }).catch(() => {});
   },
+  editmember(d) {
+    const m = memberById(d.id);
+    if (!m || (!m.isMe && !isAdmin())) return;
+    openSheet({ type: 'member', id: m.id, err: null, busy: false,
+      draft: { name: m.name, initial: m.initial || '', color: m.color || 1, role: m.role || 'member', provider: m.provider === 'microsoft' ? 'microsoft' : 'google', email: m.email || '' } });
+    if (!m.isMe) ensureConfig();
+  },
+  addmember() {
+    if (!isAdmin()) return;
+    const p = (S.config && S.config.providers) || {};
+    openSheet({ type: 'addmember', err: null, busy: false, draft: { name: '', provider: p.google === false && p.microsoft ? 'microsoft' : 'google', email: '' } });
+    ensureConfig();
+  },
+  mlook(d) { const sh = S.sheet; if (sh && sh.draft) { sh.draft.color = +d.v; renderSheet(); } },
+  madmin() { const sh = S.sheet; if (sh && sh.draft) { sh.draft.role = sh.draft.role === 'admin' ? 'member' : 'admin'; renderSheet(); } },
+  msave() { saveMember(); },
+  maddsave() { addMember(); },
+  mremove(d) { if (isAdmin()) { S.sheet = null; openSheet({ type: 'remove', id: d.id, reassign: 'anyone', err: null, busy: false }); } },
+  mremoveyes(d) { removeMember(d.id); },
   hseg(d) { S.hseg = d.v; render(); },
+  tfilter(d) { try { localStorage.setItem('tandem.todayFilter', d.v === 'all' ? 'all' : 'mine'); } catch (e) { /* private mode */ } render(); },
   wday(d) { S.wday = +d.v; render(); },
   sched(d) { const [date, time] = String(d.v).split('T'); schedule(d.id, date, time); },
   planweek() { planWeek(); },
@@ -1824,25 +2231,47 @@ const A = {
   },
   toggle(d) { setSetting(d.v, !(d.v === 'aiEnabled' ? S.ai && S.settings.aiEnabled !== false : S.settings[d.v])); },
   settheme(d) { setTheme(d.v); },
-  setwho(d) {
-    const t = taskById(d.id);
-    if (!t) return;
+  wmode(d) {
+    const sh = S.sheet;
+    if (!sh) return;
+    const cur = curWho();
+    const now = whoDraft();
+    if (d.v === now.mode) return;
     if (d.v === 'turns') {
-      if (!t.repeat) {
-        if (S.sheet) S.sheet.turnsHint = true;
-        renderSheet();
-        const r = $('#repeat-sel');
-        if (r) r.focus();
-        return;
+      if (sh.type === 'detail') {
+        const t = taskById(sh.id);
+        if (t && !t.repeat) {
+          sh.turnsHint = true;
+          renderSheet();
+          const r = $('#repeat-sel');
+          if (r) r.focus();
+          return;
+        }
       }
-      if (t.who === 'turns') return;
-      patchTask(t.id, { who: 'turns', assigneeId: t.who === 'member' && memberById(t.assigneeId) ? t.assigneeId : S.me.id });
+      const ids = cur.who === 'turns' && cur.memberIds && cur.memberIds.length ? cur.memberIds.filter((id) => memberById(id)) : sortedMembers().map((m) => m.id);
+      const a = cur.who !== 'either' && ids.includes(cur.assigneeId) ? cur.assigneeId : ids.includes(S.me.id) ? S.me.id : ids[0];
+      whoApply({ mode: 'turns', assigneeId: a, ids });
     } else if (d.v === 'either') {
-      if (t.who !== 'either') patchTask(t.id, { who: 'either', assigneeId: null });
+      whoApply({ mode: 'either', assigneeId: null, ids: [] });
     } else {
-      const mid = d.v.slice(2);
-      if (t.who !== 'member' || t.assigneeId !== mid) patchTask(t.id, { who: 'member', assigneeId: mid });
+      whoApply({ mode: 'member', assigneeId: cur.who === 'either' ? null : cur.assigneeId, ids: [] });
     }
+  },
+  wpick(d) {
+    const dr = clone(whoDraft());
+    const v = d.v;
+    if (dr.mode === 'member') dr.assigneeId = v;
+    else if (dr.mode === 'either') {
+      if (v === 'all') dr.ids = [];
+      else if (dr.ids.includes(v)) dr.ids = dr.ids.filter((x) => x !== v);
+      else dr.ids = dr.ids.concat([v]);
+      if (dr.ids.length >= S.members.length) dr.ids = [];
+    } else if (dr.ids.includes(v)) {
+      const i = dr.ids.indexOf(v);
+      dr.ids = dr.ids.filter((x) => x !== v);
+      if (dr.assigneeId === v) dr.assigneeId = dr.ids.length ? dr.ids[i % dr.ids.length] : null;
+    } else dr.ids = dr.ids.concat([v]);
+    whoApply(dr);
   },
   setcal(d) { const t = taskById(d.id); if (t && t.dueDate) patchTask(t.id, { calendar: !(t.calendar && t.calendar.on) }); },
   calattach(d) {
@@ -1921,17 +2350,12 @@ const A = {
     } else openQuick(text);
   },
   qfocus() { const i = $('#qin'); if (i) i.focus(); },
-  qchip(d) { const q = S.sheet; q.edit = q.edit === d.v ? null : d.v; drawQA(); },
+  qchip(d) { const q = S.sheet; q.edit = q.edit === d.v ? null : d.v; q.whoDraft = null; drawQA(); },
   qcal() { const q = S.sheet; q.ov.calendar = !qaVals().calendar; drawQA(); },
   qopt(d) {
     const q = S.sheet;
     const v = d.v;
-    if (q.edit === 'who') {
-      if (v === 'either') Object.assign(q.ov, { who: 'either', assigneeId: null });
-      else if (v === 'turns') Object.assign(q.ov, { who: 'turns', assigneeId: qaVals().assigneeId || S.me.id });
-      else Object.assign(q.ov, { who: 'member', assigneeId: v.slice(2) });
-      q.edit = null;
-    } else if (q.edit === 'repeat') {
+    if (q.edit === 'repeat') {
       if (v) {
         q.ov.repeat = { rrule: v, label: rruleLabel(v) };
         if (!qaVals().dueDate) q.ov.dueDate = S.today;
@@ -2036,7 +2460,7 @@ function setTheme(t) {
 function onClick(e) {
   if (swallow) { swallow = false; e.preventDefault(); e.stopPropagation(); return; }
   const el = e.target.closest('[data-act]');
-  if (!el || el.disabled || (el.getAttribute('aria-disabled') === 'true' && el.dataset.act !== 'setwho')) return;
+  if (!el || el.disabled || (el.getAttribute('aria-disabled') === 'true' && el.dataset.act !== 'wmode')) return;
   const f = A[el.dataset.act];
   if (f) { e.preventDefault(); f(el.dataset, el, e); }
 }
@@ -2055,6 +2479,13 @@ function onInput(e) {
     return;
   }
   if (k === 'ask') { S.askDraft = el.value; return; }
+  if (k === 'mf') {
+    const sh = S.sheet;
+    if (!sh || !sh.draft) return;
+    sh.draft[el.dataset.f] = el.value;
+    if (sh.type === 'member' && (el.dataset.f === 'name' || el.dataset.f === 'initial')) renderSheet();
+    return;
+  }
   if (k === 'title' || k === 'notes') draftField(el.dataset.id, k, el.value);
 }
 function onChange(e) {
@@ -2062,6 +2493,8 @@ function onChange(e) {
   const k = el.dataset && el.dataset.ch;
   if (!k) return;
   if (k === 'digestTime') { setSetting('digestTime', el.value); return; }
+  if (k === 'wthis') { const dr = clone(whoDraft()); dr.assigneeId = el.value; whoApply(dr); return; }
+  if (k === 'mprov' || k === 'mreassign') { if (S.sheet) { if (k === 'mprov') S.sheet.draft.provider = el.value; else S.sheet.reassign = el.value; } return; }
   if (k === 'qdate' || k === 'qtime') {
     const q = S.sheet;
     if (!q || q.type !== 'quick') return;
@@ -2092,6 +2525,7 @@ function onChange(e) {
     if (!v && t.who === 'turns') Object.assign(f, { who: 'member', assigneeId: t.assigneeId || S.me.id });
     patchTask(t.id, f);
     if (v && S.sheet && S.sheet.turnsHint) S.sheet.turnsHint = false;
+    if (S.sheet) S.sheet.whoDraft = null;
   }
 }
 function trapTab(e) {

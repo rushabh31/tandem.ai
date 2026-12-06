@@ -103,7 +103,8 @@ await step('dev login and /api/me for both members', async () => {
   meB = (await B('GET', '/api/me')).body;
   assert.equal(meA.me.slot, 1);
   assert.equal(meB.me.slot, 2);
-  assert.equal(meA.members.length, 2);
+  assert.ok(meA.members.length >= 2);
+  assert.ok(meA.members.every((m) => m.color >= 1 && m.color <= 12 && m.role));
   assert.ok(meA.vapidPublicKey);
   assert.equal(typeof meA.settings.digestTime, 'string');
 });
@@ -195,6 +196,23 @@ await step('push subscribe and unsubscribe', async () => {
   const sub = { endpoint: 'https://push.example.invalid/smoke', expirationTime: null, keys: { p256dh: 'B' + 'x'.repeat(86), auth: 'abcdefghijklmnop' }, deviceLabel: 'Smoke' };
   assert.equal((await A('POST', '/api/push/subscribe', sub)).status, 200);
   assert.equal((await A('POST', '/api/push/unsubscribe', { endpoint: sub.endpoint })).status, 200);
+});
+
+await step('members: add a person, open a task to a group, remove them', async () => {
+  const tag = Date.now().toString(36).slice(-5);
+  const add = await A('POST', '/api/members', { name: `Smoke ${tag}`, provider: 'google', email: `smoke-${tag}@example.com` });
+  assert.equal(add.status, 200, JSON.stringify(add.body));
+  const j = add.body.member;
+  assert.equal(j.status, 'invited');
+  assert.equal(j.role, 'member');
+  const t = (await A('POST', '/api/tasks', { title: 'Smoke: group task', who: 'either', memberIds: [meB.me.id, j.id], dueDate: meA.today })).body.task;
+  assert.deepEqual(t.memberIds, [meB.me.id, j.id]);
+  const rm = await A('POST', `/api/members/${j.id}/remove`, {});
+  assert.equal(rm.status, 200);
+  assert.equal(rm.body.ok, true);
+  const after = (await A('GET', `/api/tasks/${t.id}`)).body.task;
+  assert.ok(!(after.memberIds || []).includes(j.id), 'removed person left the group');
+  assert.ok(!(await A('GET', '/api/members')).body.members.some((m) => m.id === j.id));
 });
 
 await step('logout', async () => {

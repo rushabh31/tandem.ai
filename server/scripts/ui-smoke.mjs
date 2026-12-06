@@ -137,11 +137,11 @@ try {
   click('#snack [data-act="snackact"]');
   expect(await waitFor(async () => !(await A('GET', `/api/tasks/${bill.id}`)).body.task.done), 'undo reopened it on the server');
 
-  // Household: claim the either task.
+  // Household: claim the task open to anyone.
   await go('house');
   noJunk('house');
   const take = $(`[data-act="take"][data-id="${plants.id}"]`);
-  expect(take, 'either task offers to take it');
+  expect(take, 'a task open to anyone offers to take it');
   if (take) {
     click(take);
     expect(await waitFor(() => /Undo/.test(text('#snack'))), 'claim confirmed in the snackbar');
@@ -193,6 +193,7 @@ try {
   click('[data-act="go"][data-v="settings"]');
   await sleep(400);
   expect(/calendar/i.test(text('#shell')), 'settings shows calendar section');
+  expect($$('[data-act="editmember"]').length >= 1 && !/Either/.test(text('#shell')), 'settings lists members I can edit');
   noJunk('settings');
   key('Escape');
 } catch (err) {
